@@ -86,11 +86,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDOWN,
     WM_NCRBUTTONDOWN, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETICON, WM_SIZE,
-    WM_SIZING, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_LAYERED,
+    WM_SIZING, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
 };
 
-use crate::centered_view::render_centered;
+    WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
 use crate::context_menu::{
     confirm_dialog, pick_folder, pick_open_file, pick_save_file, show_card_context_menu,
     show_tag_assign_menu, show_tag_delete_menu, CardMenuChoice,
@@ -2326,6 +2326,9 @@ impl WindowHost {
             !self.is_sidebar_mode(),
             &mon,
             self.dpi_scale,
+        );
+    }
+
     /// Installs the always-on low-level keyboard hook that takes over `Win+V` system-wide.
     fn install_win_v_hook(&mut self) {
         if self.win_v_hook.is_some() {
@@ -2350,9 +2353,6 @@ impl WindowHost {
                 let _ = UnhookWindowsHookEx(hh);
             }
         }
-    }
-
-        );
     }
 
     fn install_outside_mouse_hook(&mut self) {
@@ -6513,6 +6513,7 @@ pub fn run_app(
             prev_mouse_down: false,
             mouse_hook: None,
             kb_hook: None,
+            win_v_hook: None,
             window_anim: None,
             active_dock_left: init_dock_left,
             preview_popup: PreviewPopup::new(),
