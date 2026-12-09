@@ -2422,6 +2422,10 @@ impl WindowHost {
         }
         WIN_V_ACCEPT_INJECTED.store(
             std::env::var("COPYBOX_WINV_TEST")
+                .map(|v| v == "1")
+                .unwrap_or(false),
+            Ordering::SeqCst,
+        );
         WIN_V_DEBUG.store(
             std::env::var("COPYBOX_WINV_DEBUG")
                 .map(|v| v == "1")
@@ -2433,10 +2437,6 @@ impl WindowHost {
             WIN_V_ENABLED.load(Ordering::SeqCst),
             WIN_V_ACCEPT_INJECTED.load(Ordering::SeqCst)
         ));
-                .map(|v| v == "1")
-                .unwrap_or(false),
-            Ordering::SeqCst,
-        );
         WIN_V_HWND.store(self.hwnd.0 as isize, Ordering::SeqCst);
         unsafe {
             let hmod: windows::Win32::Foundation::HINSTANCE = GetModuleHandleW(None)
