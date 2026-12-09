@@ -259,6 +259,8 @@ static WIN_V_ACCEPT_INJECTED: AtomicBool = AtomicBool::new(false);
 
 fn win_v_now_ms() -> u64 {
     WIN_V_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
 static WIN_V_DEBUG: AtomicBool = AtomicBool::new(false);
 
 /// Diagnostics for local verification only (`COPYBOX_WINV_DEBUG=1`); writes to %TEMP%.
@@ -270,7 +272,6 @@ fn win_v_debug(msg: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = std::io::Write::write_all(&mut f, format!("{msg}\n").as_bytes());
     }
-}
 }
 
 /// Sends a synthetic tap (down + up) of an inert key.
