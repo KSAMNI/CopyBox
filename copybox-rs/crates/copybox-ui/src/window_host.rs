@@ -259,6 +259,18 @@ static WIN_V_ACCEPT_INJECTED: AtomicBool = AtomicBool::new(false);
 
 fn win_v_now_ms() -> u64 {
     WIN_V_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64
+static WIN_V_DEBUG: AtomicBool = AtomicBool::new(false);
+
+/// Diagnostics for local verification only (`COPYBOX_WINV_DEBUG=1`); writes to %TEMP%.
+fn win_v_debug(msg: &str) {
+    if !WIN_V_DEBUG.load(Ordering::Relaxed) {
+        return;
+    }
+    let path = std::env::temp_dir().join("copybox_winv_debug.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = std::io::Write::write_all(&mut f, format!("{msg}\n").as_bytes());
+    }
+}
 }
 
 /// Sends a synthetic tap (down + up) of an inert key.
@@ -358,6 +370,10 @@ unsafe extern "system" fn low_level_win_v_proc(
                 let alt = ((GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0)
                     || ((kb.flags.0 & LLKHF_ALTDOWN.0) != 0);
                 let raw = WIN_V_HWND.load(Ordering::Relaxed);
+                win_v_debug(&format!(
+                    "V down injected={injected} win_down={win_down} fresh={win_fresh} enabled={enabled} raw={raw} guard={}",
+                    WIN_V_GUARD.load(Ordering::Relaxed)
+                ));
                 if is_win_v_chord(vk, injected, win_down, win_fresh, ctrl, alt, shift, raw != 0) {
                     if !WIN_V_GUARD.swap(true, Ordering::Relaxed) {
                         // Break the shell's "bare Win tap" detection while Win is still held, so
@@ -2406,6 +2422,17 @@ impl WindowHost {
         }
         WIN_V_ACCEPT_INJECTED.store(
             std::env::var("COPYBOX_WINV_TEST")
+        WIN_V_DEBUG.store(
+            std::env::var("COPYBOX_WINV_DEBUG")
+                .map(|v| v == "1")
+                .unwrap_or(false),
+            Ordering::SeqCst,
+        );
+        win_v_debug(&format!(
+            "install: enabled={} accept_injected={}",
+            WIN_V_ENABLED.load(Ordering::SeqCst),
+            WIN_V_ACCEPT_INJECTED.load(Ordering::SeqCst)
+        ));
                 .map(|v| v == "1")
                 .unwrap_or(false),
             Ordering::SeqCst,
