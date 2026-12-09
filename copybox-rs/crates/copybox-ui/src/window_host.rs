@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use copybox_core::card_meta::{analyze_card_meta, detect_is_code, try_format_json};
@@ -90,6 +90,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
 };
 
+use crate::centered_view::render_centered;
 use crate::context_menu::{
     confirm_dialog, pick_folder, pick_open_file, pick_save_file, show_card_context_menu,
     show_tag_assign_menu, show_tag_delete_menu, CardMenuChoice,
@@ -247,9 +248,14 @@ unsafe extern "system" fn low_level_keyboard_proc(
 // ---- Win+V takeover: replaces the Windows 11 built-in clipboard panel ----
 static WIN_V_HWND: AtomicIsize = AtomicIsize::new(0);
 static WIN_V_ENABLED: AtomicBool = AtomicBool::new(false);
-static WIN_DOWN: AtomicBool = AtomicBool::new(false);
 static WIN_V_GUARD: AtomicBool = AtomicBool::new(false);
 static WIN_V_SWALLOW_WIN_UP: AtomicBool = AtomicBool::new(false);
+static WIN_V_SWALLOW_AT_MS: AtomicU64 = AtomicU64::new(0);
+static WIN_V_EPOCH: OnceLock<Instant> = OnceLock::new();
+
+fn win_v_now_ms() -> u64 {
+    WIN_V_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
 
 /// Always-on low-level keyboard hook that swallows the system-reserved `Win+V`
 /// (otherwise owned by the shell) and forwards it to the CopyBox host window.
@@ -264,43 +270,48 @@ unsafe extern "system" fn low_level_win_v_proc(
         let vk = kb.vkCode as u16;
         let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+        let enabled = WIN_V_ENABLED.load(Ordering::Relaxed);
 
         if vk == VK_LWIN.0 || vk == VK_RWIN.0 {
-            if is_down {
-                WIN_DOWN.store(true, Ordering::Relaxed);
-            } else if is_up {
-                WIN_DOWN.store(false, Ordering::Relaxed);
-                // Swallow the trailing Win key-up as well, otherwise the Start menu pops up.
-                if WIN_V_SWALLOW_WIN_UP.swap(false, Ordering::Relaxed) {
+            if is_up && enabled {
+                // Swallow only the Win key-up that belongs to the Win+V we just took over,
+                // otherwise the Start menu pops up. A stale flag (missed key-up) is ignored.
+                let pending = WIN_V_SWALLOW_WIN_UP.swap(false, Ordering::Relaxed);
+                let fresh =
+                    win_v_now_ms().saturating_sub(WIN_V_SWALLOW_AT_MS.load(Ordering::Relaxed)) < 2000;
+                if pending && fresh {
                     return LRESULT(1);
                 }
             }
             return CallNextHookEx(None, code, wparam, lparam);
         }
 
-        if vk == b'V' as u16 && WIN_V_ENABLED.load(Ordering::Relaxed) {
+        if vk == b'V' as u16 && enabled {
             if is_down {
                 let injected = (kb.flags.0 & LLKHF_INJECTED.0) != 0;
-                if !injected
-                    && WIN_DOWN.load(Ordering::Relaxed)
-                    && !WIN_V_GUARD.swap(true, Ordering::Relaxed)
-                {
+                // Live key state (never cached) so a missed Win key-up can never eat plain `v`.
+                let win_down = (GetAsyncKeyState(VK_LWIN.0 as i32) as u16 & 0x8000) != 0
+                    || (GetAsyncKeyState(VK_RWIN.0 as i32) as u16 & 0x8000) != 0;
+                if !injected && win_down {
                     let ctrl = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
                     let shift = (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
                     let alt = ((GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0)
                         || ((kb.flags.0 & LLKHF_ALTDOWN.0) != 0);
                     let raw = WIN_V_HWND.load(Ordering::Relaxed);
                     if !ctrl && !alt && !shift && raw != 0 {
-                        WIN_V_SWALLOW_WIN_UP.store(true, Ordering::Relaxed);
-                        let _ = PostMessageW(
-                            HWND(raw as *mut _),
-                            WM_APP_WIN_V,
-                            WPARAM(0),
-                            LPARAM(0),
-                        );
+                        if !WIN_V_GUARD.swap(true, Ordering::Relaxed) {
+                            WIN_V_SWALLOW_WIN_UP.store(true, Ordering::Relaxed);
+                            WIN_V_SWALLOW_AT_MS.store(win_v_now_ms(), Ordering::Relaxed);
+                            let _ = PostMessageW(
+                                HWND(raw as *mut _),
+                                WM_APP_WIN_V,
+                                WPARAM(0),
+                                LPARAM(0),
+                            );
+                        }
+                        // Swallow auto-repeat too, otherwise the shell eventually sees Win+V.
                         return LRESULT(1);
                     }
-                    WIN_V_GUARD.store(false, Ordering::Relaxed);
                 }
             } else if is_up {
                 WIN_V_GUARD.store(false, Ordering::Relaxed);
@@ -820,9 +831,9 @@ impl WindowHost {
         self.activate_for_input();
         // Temporarily unregister global hotkeys so pressing e.g. Alt+V or Ctrl+Alt+C
         // is captured directly by WM_KEYDOWN / WM_SYSKEYDOWN instead of firing WM_HOTKEY!
-        self.unregister_all_hotkeys();
-        // Let `Win+V` reach the recorder instead of being swallowed by the Win+V hook
-        WIN_V_ENABLED.store(false, Ordering::SeqCst);
+        // Keep swallowing Win+V while recording (the Windows panel must never flash over the
+        // recorder); the hook forwards it to the recorder through WM_APP_WIN_V instead.
+        WIN_V_ENABLED.store(true, Ordering::SeqCst);
     }
 
     fn cancel_recording_hotkey(&mut self) {
@@ -2340,6 +2351,9 @@ impl WindowHost {
                 .unwrap_or_default();
             if let Ok(hh) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(low_level_win_v_proc), hmod, 0) {
                 self.win_v_hook = Some(hh);
+            } else {
+                // Hook install failed: never leave Win+V flagged as handled.
+                WIN_V_ENABLED.store(false, Ordering::SeqCst);
             }
         }
     }
@@ -2347,6 +2361,9 @@ impl WindowHost {
     fn uninstall_win_v_hook(&mut self) {
         WIN_V_HWND.store(0, Ordering::SeqCst);
         WIN_V_ENABLED.store(false, Ordering::SeqCst);
+        WIN_V_GUARD.store(false, Ordering::SeqCst);
+        WIN_V_SWALLOW_WIN_UP.store(false, Ordering::SeqCst);
+        WIN_V_SWALLOW_AT_MS.store(0, Ordering::SeqCst);
         if let Some(hh) = self.win_v_hook.take() {
             unsafe {
                 let _ = UnhookWindowsHookEx(hh);
@@ -6336,8 +6353,22 @@ unsafe extern "system" fn main_wnd_proc(
         }
         WM_APP_WIN_V => {
             if let Some(h) = get_host(hwnd) {
-                if h.state.recording_hotkey.is_none() && !h.in_modal_dialog {
-                    h.execute_global_hotkey(HotkeyAction::ToggleWindow);
+                if h.state.recording_hotkey.is_some() {
+                    // Still swallow Win+V while recording (no Windows panel flash) and feed it
+                    // straight into the shortcut recorder.
+                    h.handle_record_key_event(b'V' as u16, false, false, false, true);
+                } else if !h.in_modal_dialog {
+                    let bound = {
+                        let s = &h.state.settings_mgr.settings;
+                        HotkeyAction::ALL_GLOBAL.iter().copied().find(|&act| {
+                            parse_gesture(&effective_binding(s, act))
+                                .map(is_self_managed_gesture)
+                                .unwrap_or(false)
+                        })
+                    };
+                    if let Some(act) = bound {
+                        h.execute_global_hotkey(act);
+                    }
                 }
             }
             LRESULT(0)
