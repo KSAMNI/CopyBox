@@ -60,10 +60,11 @@ use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, Valida
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent,
-    TME_LEAVE, TRACKMOUSEEVENT, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F2,
-    VK_HOME, VK_LBUTTON, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RBUTTON, VK_RETURN,
-    VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB, VK_UP, VK_V,
+    GetAsyncKeyState, GetKeyState, ReleaseCapture, SendInput, SetCapture, SetFocus, TrackMouseEvent,
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, TME_LEAVE, TRACKMOUSEEVENT,
+    VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F2, VK_HOME,
+    VK_LBUTTON, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RBUTTON, VK_RETURN, VK_RIGHT,
+    VK_RWIN, VK_SHIFT, VK_TAB, VK_UP, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetAncestor,
@@ -249,12 +250,35 @@ unsafe extern "system" fn low_level_keyboard_proc(
 static WIN_V_HWND: AtomicIsize = AtomicIsize::new(0);
 static WIN_V_ENABLED: AtomicBool = AtomicBool::new(false);
 static WIN_V_GUARD: AtomicBool = AtomicBool::new(false);
+static WIN_DOWN: AtomicBool = AtomicBool::new(false);
+static WIN_DOWN_AT_MS: AtomicU64 = AtomicU64::new(0);
 static WIN_V_SWALLOW_WIN_UP: AtomicBool = AtomicBool::new(false);
 static WIN_V_SWALLOW_AT_MS: AtomicU64 = AtomicU64::new(0);
 static WIN_V_EPOCH: OnceLock<Instant> = OnceLock::new();
 
 fn win_v_now_ms() -> u64 {
     WIN_V_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// Injects a synthetic key-up so Windows never keeps a modifier stuck "down".
+/// Injected events are ignored by our own hook (`LLKHF_INJECTED`) and, unlike a physical
+/// Win key-up, a synthetic one does not open the Start menu.
+fn inject_key_up(vk: u16) {
+    let input = INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk),
+                wScan: 0,
+                dwFlags: KEYEVENTF_KEYUP,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    unsafe {
+        let _ = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+    }
 }
 
 /// Always-on low-level keyboard hook that swallows the system-reserved `Win+V`
@@ -268,19 +292,37 @@ unsafe extern "system" fn low_level_win_v_proc(
         let msg = wparam.0 as u32;
         let kb = *(lparam.0 as *const KBDLLHOOKSTRUCT);
         let vk = kb.vkCode as u16;
+        let injected = (kb.flags.0 & LLKHF_INJECTED.0) != 0;
         let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
         let enabled = WIN_V_ENABLED.load(Ordering::Relaxed);
 
+        // Any keyboard activity refreshes the Win-held timestamp, so a Win state that was
+        // never cleared (hook removed by Windows, UAC secure desktop, ...) expires instead of
+        // turning every later `v` into a fake Win+V.
+        if WIN_DOWN.load(Ordering::Relaxed) {
+            WIN_DOWN_AT_MS.store(win_v_now_ms(), Ordering::Relaxed);
+        }
+
         if vk == VK_LWIN.0 || vk == VK_RWIN.0 {
-            if is_up && enabled {
-                // Swallow only the Win key-up that belongs to the Win+V we just took over,
-                // otherwise the Start menu pops up. A stale flag (missed key-up) is ignored.
-                let pending = WIN_V_SWALLOW_WIN_UP.swap(false, Ordering::Relaxed);
-                let fresh =
-                    win_v_now_ms().saturating_sub(WIN_V_SWALLOW_AT_MS.load(Ordering::Relaxed)) < 2000;
-                if pending && fresh {
-                    return LRESULT(1);
+            if is_down {
+                WIN_DOWN.store(true, Ordering::Relaxed);
+            } else if is_up {
+                WIN_DOWN.store(false, Ordering::Relaxed);
+                if enabled && !injected {
+                    // Swallow only the Win key-up that belongs to the Win+V we just took over,
+                    // otherwise the Start menu pops up. A stale flag is ignored after 2s.
+                    let pending = WIN_V_SWALLOW_WIN_UP.swap(false, Ordering::Relaxed);
+                    let fresh = win_v_now_ms()
+                        .saturating_sub(WIN_V_SWALLOW_AT_MS.load(Ordering::Relaxed))
+                        < 2000;
+                    if pending && fresh {
+                        // CRITICAL: swallow the physical up, then inject a synthetic one.
+                        // Without the injected up Windows keeps the Win modifier stuck "down",
+                        // which makes every following `v` look like another Win+V.
+                        inject_key_up(vk);
+                        return LRESULT(1);
+                    }
                 }
             }
             return CallNextHookEx(None, code, wparam, lparam);
@@ -288,10 +330,12 @@ unsafe extern "system" fn low_level_win_v_proc(
 
         if vk == b'V' as u16 && enabled {
             if is_down {
-                let injected = (kb.flags.0 & LLKHF_INJECTED.0) != 0;
-                // Live key state (never cached) so a missed Win key-up can never eat plain `v`.
-                let win_down = (GetAsyncKeyState(VK_LWIN.0 as i32) as u16 & 0x8000) != 0
-                    || (GetAsyncKeyState(VK_RWIN.0 as i32) as u16 & 0x8000) != 0;
+                // Hook-tracked physical state (the injected Win key-up above clears it too), so a
+                // stale OS key table can never turn plain `v` into a fake Win+V.
+                let win_down = WIN_DOWN.load(Ordering::Relaxed)
+                    && win_v_now_ms()
+                        .saturating_sub(WIN_DOWN_AT_MS.load(Ordering::Relaxed))
+                        < 30_000;
                 if !injected && win_down {
                     let ctrl = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
                     let shift = (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
@@ -2363,6 +2407,8 @@ impl WindowHost {
         WIN_V_ENABLED.store(false, Ordering::SeqCst);
         WIN_V_GUARD.store(false, Ordering::SeqCst);
         WIN_V_SWALLOW_WIN_UP.store(false, Ordering::SeqCst);
+        WIN_DOWN.store(false, Ordering::SeqCst);
+        WIN_DOWN_AT_MS.store(0, Ordering::SeqCst);
         WIN_V_SWALLOW_AT_MS.store(0, Ordering::SeqCst);
         if let Some(hh) = self.win_v_hook.take() {
             unsafe {

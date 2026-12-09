@@ -1,6 +1,6 @@
 <div align="center">
 
-# CopyBox 📦 v4.10.0
+# CopyBox 📦 v4.10.1
 
 **纯 Rust 原生打造的 Windows 10 / 11 极简效率抽屉、跟随鼠标浮窗 & 100% 本地离线隐私剪贴板管理器。**  
 *A blazingly fast, zero-dependency, 100% offline clipboard manager & productivity drawer for Windows 10/11 rewritten in pure Rust + Win32 / Direct2D 1.1 / DirectWrite.*
@@ -8,7 +8,7 @@
 [![Rust](https://img.shields.io/badge/Rust-Native%20Win32%20%2F%20Direct2D-DEA584?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Zero Dependencies](https://img.shields.io/badge/Single--File-3.22%20MB%20%7C%20Zero%20Runtime-10B981)](#)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D4?logo=windows&logoColor=white)](https://microsoft.com/windows)
-[![Release](https://img.shields.io/badge/Release-v4.10.0-success?logo=github&logoColor=white)](https://github.com/KSAMNI/CopyBox/releases)
+[![Release](https://img.shields.io/badge/Release-v4.10.1-success?logo=github&logoColor=white)](https://github.com/KSAMNI/CopyBox/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Offline First](https://img.shields.io/badge/Privacy-100%25%20Offline-success.svg)](#)
 
@@ -17,6 +17,16 @@
 </div>
 
 ---
+
+## 🔥 v4.10.1 修复更新 (Hotfix)
+
+**修复 v4.10.0 中 `Win + V` 接管导致的严重问题**：钩子在吞掉物理 Win 抬起事件后没有补发合成抬起，Windows 会一直认为 Win 键处于按下状态，随后**每次按 `v` 都会被判定为 `Win+V`**（表现为反复触发 Win / 窗口反复弹出）。
+
+- 现在吞掉物理 Win 抬起后立即 `SendInput` 补发一个合成 Win 抬起，修饰键状态正常归零，且不会弹出开始菜单；
+- Win 按下状态改为由钩子自身事件跟踪（不再依赖可能过期的 `GetAsyncKeyState`），并对"疑似卡住"的状态加 30 秒自动失效兜底；
+- 卸载钩子时同步清零全部 Win+V 内部状态。
+
+> 请使用 **v4.10.1** 及以上版本；v4.10.0 的二进制请勿使用。
 
 ## 🔥 v4.10.0 更新说明 (What's New in v4.10.0)
 
@@ -85,8 +95,8 @@
 ### 📥 绿色便携免安装版下载 (零依赖，双击即用)
 无需安装 `.NET Runtime`、Git 或任何第三方运行库，解压即用，数据默认随程序根目录便携存储，不写系统注册表：
 
-[![Download Portable Zip](https://img.shields.io/badge/下载便携压缩包-CopyBox--v4.10.0--Portable.zip-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/KSAMNI/CopyBox/releases/download/v4.10.0/CopyBox-v4.10.0-Windows-x64-Portable.zip)  
-[![Direct EXE](https://img.shields.io/badge/直接下载单文件-CopyBox.exe%20(v4.10.0)-10B981?style=for-the-badge&logo=rust&logoColor=white)](https://github.com/KSAMNI/CopyBox/releases/download/v4.10.0/CopyBox.exe)
+[![Download Portable Zip](https://img.shields.io/badge/下载便携压缩包-CopyBox--v4.10.1--Portable.zip-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/KSAMNI/CopyBox/releases/download/v4.10.1/CopyBox-v4.10.1-Windows-x64-Portable.zip)  
+[![Direct EXE](https://img.shields.io/badge/直接下载单文件-CopyBox.exe%20(v4.10.1)-10B981?style=for-the-badge&logo=rust&logoColor=white)](https://github.com/KSAMNI/CopyBox/releases/download/v4.10.1/CopyBox.exe)
 
 *(历史版本可通过顶部 **Branches** 切换查看对应分支，或查阅右侧 [📦 GitHub Releases 发行版列表](https://github.com/1Than499/CopyBox/releases))*
 
