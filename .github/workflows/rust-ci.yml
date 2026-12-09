@@ -36,6 +36,9 @@ jobs:
       - name: Build release binary
         run: cargo build -p copybox-app --release
 
+      - name: Run Win+V state machine regression test
+        run: cargo test -p copybox-ui --lib win_v_chord
+
       - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:

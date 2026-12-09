@@ -281,6 +281,31 @@ fn inject_key_up(vk: u16) {
     }
 }
 
+/// Pure decision predicate: is this key event the `Win+V` chord that CopyBox owns?
+///
+/// `win_down` must come from the hook's own event tracking (never from a possibly stale
+/// system key table) and `win_fresh` bounds how long a "held" Win state is trusted, so a
+/// modifier that never got released can never turn plain `v` presses into fake `Win+V`.
+fn is_win_v_chord(
+    vk: u16,
+    injected: bool,
+    win_down: bool,
+    win_fresh: bool,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+    hwnd_present: bool,
+) -> bool {
+    vk == b'V' as u16
+        && !injected
+        && win_down
+        && win_fresh
+        && !ctrl
+        && !alt
+        && !shift
+        && hwnd_present
+}
+
 /// Always-on low-level keyboard hook that swallows the system-reserved `Win+V`
 /// (otherwise owned by the shell) and forwards it to the CopyBox host window.
 unsafe extern "system" fn low_level_win_v_proc(
@@ -332,30 +357,37 @@ unsafe extern "system" fn low_level_win_v_proc(
             if is_down {
                 // Hook-tracked physical state (the injected Win key-up above clears it too), so a
                 // stale OS key table can never turn plain `v` into a fake Win+V.
-                let win_down = WIN_DOWN.load(Ordering::Relaxed)
-                    && win_v_now_ms()
-                        .saturating_sub(WIN_DOWN_AT_MS.load(Ordering::Relaxed))
-                        < 30_000;
-                if !injected && win_down {
-                    let ctrl = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
-                    let shift = (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
-                    let alt = ((GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0)
-                        || ((kb.flags.0 & LLKHF_ALTDOWN.0) != 0);
-                    let raw = WIN_V_HWND.load(Ordering::Relaxed);
-                    if !ctrl && !alt && !shift && raw != 0 {
-                        if !WIN_V_GUARD.swap(true, Ordering::Relaxed) {
-                            WIN_V_SWALLOW_WIN_UP.store(true, Ordering::Relaxed);
-                            WIN_V_SWALLOW_AT_MS.store(win_v_now_ms(), Ordering::Relaxed);
-                            let _ = PostMessageW(
-                                HWND(raw as *mut _),
-                                WM_APP_WIN_V,
-                                WPARAM(0),
-                                LPARAM(0),
-                            );
-                        }
-                        // Swallow auto-repeat too, otherwise the shell eventually sees Win+V.
-                        return LRESULT(1);
+                let win_down = WIN_DOWN.load(Ordering::Relaxed);
+                let win_fresh = win_v_now_ms()
+                    .saturating_sub(WIN_DOWN_AT_MS.load(Ordering::Relaxed))
+                    < 30_000;
+                let ctrl = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
+                let shift = (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
+                let alt = ((GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0)
+                    || ((kb.flags.0 & LLKHF_ALTDOWN.0) != 0);
+                let raw = WIN_V_HWND.load(Ordering::Relaxed);
+                if is_win_v_chord(
+                    vk,
+                    injected,
+                    win_down,
+                    win_fresh,
+                    ctrl,
+                    alt,
+                    shift,
+                    raw != 0,
+                ) {
+                    if !WIN_V_GUARD.swap(true, Ordering::Relaxed) {
+                        WIN_V_SWALLOW_WIN_UP.store(true, Ordering::Relaxed);
+                        WIN_V_SWALLOW_AT_MS.store(win_v_now_ms(), Ordering::Relaxed);
+                        let _ = PostMessageW(
+                            HWND(raw as *mut _),
+                            WM_APP_WIN_V,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
                     }
+                    // Swallow auto-repeat too, otherwise the shell eventually sees Win+V.
+                    return LRESULT(1);
                 }
             } else if is_up {
                 WIN_V_GUARD.store(false, Ordering::Relaxed);
@@ -6859,4 +6891,31 @@ pub fn run_app(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod win_v_tests {
+    use super::is_win_v_chord;
+
+    #[test]
+    fn win_v_chord_requires_a_live_win_modifier() {
+        // Real Win+V chord.
+        assert!(is_win_v_chord(0x56, false, true, true, false, false, false, true));
+
+        // Regression for v4.10.0: once the takeover released Win, plain `v` must not match,
+        // otherwise every keystroke is swallowed and re-triggers the window.
+        assert!(!is_win_v_chord(0x56, false, false, true, false, false, false, true));
+        // A Win state that was never released expires instead of hijacking the keyboard.
+        assert!(!is_win_v_chord(0x56, false, true, false, false, false, false, true));
+        // Injected events (our own synthetic Win key-up) are never re-processed.
+        assert!(!is_win_v_chord(0x56, true, true, true, false, false, false, true));
+        // Modified chords belong to the system / other bindings.
+        assert!(!is_win_v_chord(0x56, false, true, true, true, false, false, true));
+        assert!(!is_win_v_chord(0x56, false, true, true, false, true, false, true));
+        assert!(!is_win_v_chord(0x56, false, true, true, false, false, true, true));
+        // No host window yet (hook installed but window gone).
+        assert!(!is_win_v_chord(0x56, false, true, true, false, false, false, false));
+        // Other keys are never our chord.
+        assert!(!is_win_v_chord(0x43, false, true, true, false, false, false, true));
+    }
 }
