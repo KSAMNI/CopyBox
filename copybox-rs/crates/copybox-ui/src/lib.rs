@@ -23,7 +23,6 @@ mod tests {
     use copybox_core::models::ClipboardItem;
     use copybox_core::settings::SettingsManager;
     use copybox_win::clipboard::ClipboardGuard;
-    use copybox_win::media::MediaInfo;
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 
     use crate::centered_view::render_centered;
@@ -135,13 +134,6 @@ mod tests {
         let guard = Arc::new(ClipboardGuard::new());
         let mut st = AppState::new(settings_mgr, db, guard);
         st.memory_text = "4.8 MB".to_string();
-        st.media = MediaInfo {
-            has_media: true,
-            title: "Lofi Coding Beats".to_string(),
-            artist: "CopyBox Radio".to_string(),
-            is_playing: true,
-            source_app_id: "Spotify".to_string(),
-        };
 
         let mut gfx = GfxContext::new().expect("GfxContext::new");
         let out_dir = PathBuf::from(r"C:\Users\47389\AppData\Local\Temp\copybox_v4_previews");
@@ -158,14 +150,6 @@ mod tests {
         // 2. Sidebar Light
         st.settings_mgr.settings.theme_mode = "Light".to_string();
         gfx.render_offscreen_png(360, 720, 1.5, &out_dir.join("sidebar_light.png"), |c| {
-            render_sidebar(c, &mut st, 360.0, 720.0, None);
-        })
-        .unwrap();
-
-        // 3. Sidebar Actions Dark
-        st.settings_mgr.settings.theme_mode = "Dark".to_string();
-        st.sidebar_view = SidebarView::Actions;
-        gfx.render_offscreen_png(360, 720, 1.5, &out_dir.join("sidebar_actions.png"), |c| {
             render_sidebar(c, &mut st, 360.0, 720.0, None);
         })
         .unwrap();
@@ -517,11 +501,6 @@ mod tests {
 
         st.search_input.clear();
         st.resize_badge = None;
-        st.sidebar_view = SidebarView::Actions;
-        gfx.render_offscreen_png(360, 620, 1.5, &out_dir.join("v49_actions_dark.png"), |c| {
-            render_sidebar(c, &mut st, 360.0, 620.0, None);
-        })
-        .unwrap();
         st.sidebar_view = SidebarView::Clipboard;
 
         st.refresh_cards();
@@ -623,7 +602,6 @@ mod tests {
         for name in [
             "sidebar_dark.png",
             "sidebar_light.png",
-            "sidebar_actions.png",
             "sidebar_settings.png",
             "sidebar_settings_v41.png",
             "sidebar_hotkeys.png",

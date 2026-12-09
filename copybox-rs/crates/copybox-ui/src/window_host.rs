@@ -1,34 +1,32 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use copybox_core::card_meta::{analyze_card_meta, detect_is_code, try_format_json};
 use copybox_core::database::DatabaseService;
 use copybox_core::hotkeys::{
-    effective_binding, find_conflict, format_gesture, is_modifier_vk, is_valid_for_scope,
-    match_in_app_hotkey, parse_gesture, reset_all_bindings, set_binding, HotkeyAction,
-    HotkeyScope,
+    effective_binding, find_conflict, format_gesture, is_modifier_vk, is_self_managed_gesture,
+    is_valid_for_scope, match_in_app_hotkey, parse_gesture, reset_all_bindings, set_binding,
+    HotkeyAction, HotkeyScope,
 };
 use copybox_core::i18n::{tr, tr_fmt1, tr_fmt2};
 use copybox_core::lan_crypto::sha256_hex;
 use copybox_core::lan_sync::{LanEvent, LanSyncServer, DEFAULT_HTTP_PORT};
 use copybox_core::macros::{extract_input_prompts, has_input_prompts};
-use copybox_core::models::{ClipboardItem, CustomActionItem};
+use copybox_core::models::ClipboardItem;
 use copybox_core::profile_backup::{export_package, import_package};
 use copybox_core::qrcode::encode_to_matrix;
 use copybox_core::settings::SettingsManager;
 use copybox_core::theme::{is_light_theme, normalize_window_opacity};
 use copybox_win::clipboard::{
-    attach_clipboard_listener, capture_current_clipboard, clear_system_clipboard,
-    detach_clipboard_listener, get_clipboard_text, set_clipboard_text, ClipboardGuard,
+    attach_clipboard_listener, capture_current_clipboard, detach_clipboard_listener,
+    get_clipboard_text, set_clipboard_text, ClipboardGuard,
 };
 use copybox_win::hotkey::{
-    register_hotkey, try_parse_hotkey_gesture, unregister_hotkey, BUILTIN_GLOBAL_HOTKEY_BASE,
-    CUSTOM_ACTION_HOTKEY_BASE,
+    register_hotkey, unregister_hotkey, BUILTIN_GLOBAL_HOTKEY_BASE,
 };
-use copybox_win::media::{control_media, query_current_media, MediaAction, MediaInfo};
 use copybox_win::memory::{get_formatted_memory_usage, trim_working_set};
 use copybox_win::ocr::{backfill_missing_ocr, recognize_image_file};
 use copybox_win::ole_dnd::{
@@ -41,10 +39,8 @@ use copybox_win::paste::{
 };
 use copybox_win::sound::{play_copy_cue, play_pop_cue};
 use copybox_win::sys_ctrl::{
-    check_window_uipi_mismatch, execute_custom_action, get_best_lan_ip, get_master_volume,
-    get_screen_brightness, open_file_in_shell, open_url_or_uri, restart_as_administrator,
-    reveal_file_in_explorer, set_screen_brightness, set_start_with_windows, toggle_master_mute,
-    toggle_mic_mute, toggle_windows_theme, UipiMismatch,
+    check_window_uipi_mismatch, get_best_lan_ip, open_file_in_shell, open_url_or_uri,
+    restart_as_administrator, reveal_file_in_explorer, set_start_with_windows, UipiMismatch,
 };
 use copybox_win::tray::{
     TrayIcon, TRAY_CMD_CLEAR, TRAY_CMD_DND, TRAY_CMD_ELEVATE, TRAY_CMD_EXIT, TRAY_CMD_EXT_BATCH,
@@ -61,9 +57,6 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
 use windows::Win32::Graphics::Direct2D::ID2D1HwndRenderTarget;
 use windows::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmFlush};
 use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, ValidateRect, PAINTSTRUCT};
-use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-use windows::Win32::Media::Audio::{eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -117,18 +110,15 @@ const WM_APP_OCR_DONE: u32 = WM_APP + 10;
 const WM_APP_BACKFILL_PROGRESS: u32 = WM_APP + 11;
 const WM_APP_BACKFILL_DONE: u32 = WM_APP + 12;
 const WM_APP_LAN_EVENT: u32 = WM_APP + 13;
-const WM_APP_HARDWARE_SYNC: u32 = WM_APP + 14;
 const WM_APP_OUTSIDE_CLICK: u32 = WM_APP + 15;
 const WM_APP_ANIM_TICK: u32 = WM_APP + 16;
 const WM_APP_NOACT_KEY: u32 = WM_APP + 17;
 const WM_APP_DROP_EVENT: u32 = WM_APP + 18;
+const WM_APP_WIN_V: u32 = WM_APP + 19;
 
 static ACTIVE_HOOK_HWND: AtomicIsize = AtomicIsize::new(0);
 static ACTIVE_KB_HOOK_HWND: AtomicIsize = AtomicIsize::new(0);
 static KB_HOOK_ARMED: AtomicBool = AtomicBool::new(false);
-static PENDING_BRIGHTNESS: AtomicI32 = AtomicI32::new(-1);
-static PENDING_VOLUME: AtomicI32 = AtomicI32::new(-1);
-static HW_SLIDER_WORKER_RUNNING: AtomicBool = AtomicBool::new(false);
 static ANIM_PACER_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 fn start_vsync_anim_pacer(hwnd: HWND) {
@@ -157,75 +147,6 @@ fn start_vsync_anim_pacer(hwnd: HWND) {
 
 fn stop_vsync_anim_pacer() {
     ANIM_PACER_ACTIVE.store(false, Ordering::SeqCst);
-}
-
-fn kick_hw_slider_worker() {
-    if HW_SLIDER_WORKER_RUNNING
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
-        return;
-    }
-    std::thread::spawn(|| {
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        }
-        // Keep WASAPI endpoint alive for the drag burst (<0.1ms per tick instead of 30ms COM activation!)
-        let ep_vol: Option<IAudioEndpointVolume> = unsafe {
-            CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
-                .ok()
-                .and_then(|e| e.GetDefaultAudioEndpoint(eRender, eConsole).ok())
-                .and_then(|d| d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok())
-        };
-
-        let mut idle_loops = 0u32;
-        loop {
-            let mut did_work = false;
-            let vol = PENDING_VOLUME.swap(-1, Ordering::SeqCst);
-            if vol >= 0 {
-                did_work = true;
-                if let Some(ref ep) = ep_vol {
-                    let scalar = (vol.clamp(0, 100) as f32) / 100.0;
-                    unsafe {
-                        let _ = ep.SetMasterVolumeLevelScalar(scalar, std::ptr::null());
-                        if vol > 0 {
-                            let _ = ep.SetMute(false, std::ptr::null());
-                        }
-                    }
-                }
-            }
-
-            let br = PENDING_BRIGHTNESS.swap(-1, Ordering::SeqCst);
-            if br >= 0 {
-                did_work = true;
-                set_screen_brightness(br);
-            }
-
-            if did_work {
-                idle_loops = 0;
-                // Coalesce ultra-rapid mouse drag bursts cleanly at ~60Hz hardware write cadence
-                std::thread::sleep(Duration::from_millis(16));
-            } else {
-                idle_loops += 1;
-                if idle_loops >= 15 {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(16));
-            }
-        }
-
-        drop(ep_vol);
-        unsafe {
-            CoUninitialize();
-        }
-        HW_SLIDER_WORKER_RUNNING.store(false, Ordering::SeqCst);
-        // Re-check race: if a new slider value arrived just as we exited, re-kick immediately
-        if PENDING_BRIGHTNESS.load(Ordering::SeqCst) >= 0
-            || PENDING_VOLUME.load(Ordering::SeqCst) >= 0
-        {
-            kick_hw_slider_worker();
-        }
-    });
 }
 
 unsafe extern "system" fn low_level_mouse_proc(
@@ -324,6 +245,72 @@ unsafe extern "system" fn low_level_keyboard_proc(
     CallNextHookEx(None, code, wparam, lparam)
 }
 
+// ---- Win+V takeover: replaces the Windows 11 built-in clipboard panel ----
+static WIN_V_HWND: AtomicIsize = AtomicIsize::new(0);
+static WIN_V_ENABLED: AtomicBool = AtomicBool::new(false);
+static WIN_DOWN: AtomicBool = AtomicBool::new(false);
+static WIN_V_GUARD: AtomicBool = AtomicBool::new(false);
+static WIN_V_SWALLOW_WIN_UP: AtomicBool = AtomicBool::new(false);
+
+/// Always-on low-level keyboard hook that swallows the system-reserved `Win+V`
+/// (otherwise owned by the shell) and forwards it to the CopyBox host window.
+unsafe extern "system" fn low_level_win_v_proc(
+    code: i32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if code >= 0 && lparam.0 != 0 {
+        let msg = wparam.0 as u32;
+        let kb = *(lparam.0 as *const KBDLLHOOKSTRUCT);
+        let vk = kb.vkCode as u16;
+        let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+        let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+
+        if vk == VK_LWIN.0 || vk == VK_RWIN.0 {
+            if is_down {
+                WIN_DOWN.store(true, Ordering::Relaxed);
+            } else if is_up {
+                WIN_DOWN.store(false, Ordering::Relaxed);
+                // Swallow the trailing Win key-up as well, otherwise the Start menu pops up.
+                if WIN_V_SWALLOW_WIN_UP.swap(false, Ordering::Relaxed) {
+                    return LRESULT(1);
+                }
+            }
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+
+        if vk == b'V' as u16 && WIN_V_ENABLED.load(Ordering::Relaxed) {
+            if is_down {
+                let injected = (kb.flags.0 & LLKHF_INJECTED.0) != 0;
+                if !injected
+                    && WIN_DOWN.load(Ordering::Relaxed)
+                    && !WIN_V_GUARD.swap(true, Ordering::Relaxed)
+                {
+                    let ctrl = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
+                    let shift = (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
+                    let alt = ((GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0)
+                        || ((kb.flags.0 & LLKHF_ALTDOWN.0) != 0);
+                    let raw = WIN_V_HWND.load(Ordering::Relaxed);
+                    if !ctrl && !alt && !shift && raw != 0 {
+                        WIN_V_SWALLOW_WIN_UP.store(true, Ordering::Relaxed);
+                        let _ = PostMessageW(
+                            HWND(raw as *mut _),
+                            WM_APP_WIN_V,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                        return LRESULT(1);
+                    }
+                    WIN_V_GUARD.store(false, Ordering::Relaxed);
+                }
+            } else if is_up {
+                WIN_V_GUARD.store(false, Ordering::Relaxed);
+            }
+        }
+    }
+    CallNextHookEx(None, code, wparam, lparam)
+}
+
 fn is_window_above_foreground(hwnd: HWND) -> bool {
     unsafe {
         let fg = GetForegroundWindow();
@@ -345,7 +332,6 @@ fn is_window_above_foreground(hwnd: HWND) -> bool {
 
 const TIMER_EDGE_POLL: usize = 1;
 const TIMER_MEM_REFRESH: usize = 2;
-const TIMER_HW_SYNC: usize = 3;
 const TIMER_IDLE_TRIM: usize = 5;
 const TIMER_CLICK_OUTSIDE: usize = 6;
 const TIMER_HOVER_PREVIEW: usize = 7;
@@ -358,15 +344,6 @@ enum HostWindowMode {
     Sidebar,
     Centered,
     Cursor,
-}
-
-#[derive(Default)]
-struct HwSnapshot {
-    brightness: i32,
-    volume: i32,
-    vol_muted: bool,
-    media: MediaInfo,
-    busy: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -470,14 +447,13 @@ struct WindowHost {
     outside_hover_ticks: u8,
     mouse_entered_after_show: bool,
     last_hide_at: Instant,
-    last_slider_change: Instant,
-    registered_custom_hotkeys: usize,
     db_dirty: bool,
     chrome_dirty: bool,
     shown_at: Instant,
     prev_mouse_down: bool,
     mouse_hook: Option<HHOOK>,
     kb_hook: Option<HHOOK>,
+    win_v_hook: Option<HHOOK>,
 
     window_anim: Option<WindowAnim>,
     active_dock_left: bool,
@@ -486,7 +462,6 @@ struct WindowHost {
     pending_preview_idx: Option<usize>,
     lan_queue: Arc<Mutex<Vec<LanEvent>>>,
     drop_queue: Arc<Mutex<Vec<DropTargetEvent>>>,
-    hw_snap: Arc<Mutex<HwSnapshot>>,
 }
 
 impl WindowHost {
@@ -804,20 +779,25 @@ impl WindowHost {
         for i in 0..HotkeyAction::ALL_GLOBAL.len() {
             unregister_hotkey(self.hwnd, BUILTIN_GLOBAL_HOTKEY_BASE + i as i32);
         }
-        for i in 0..self.registered_custom_hotkeys {
-            unregister_hotkey(self.hwnd, CUSTOM_ACTION_HOTKEY_BASE + i as i32);
-        }
-        self.registered_custom_hotkeys = 0;
     }
 
     fn register_all_hotkeys(&mut self) {
         self.unregister_all_hotkeys();
 
         let s = &self.state.settings_mgr.settings;
+        let mut win_v_handled_by_hook = false;
         for (i, &act) in HotkeyAction::ALL_GLOBAL.iter().enumerate() {
             let g_str = effective_binding(s, act);
             if let Some(g) = parse_gesture(&g_str) {
                 if is_valid_for_scope(g, HotkeyScope::Global) {
+                    // `Win+V` is owned system-wide by the shell (RegisterHotKey always fails),
+                    // so CopyBox intercepts it with its own low-level keyboard hook instead.
+                    if is_self_managed_gesture(g) {
+                        if act == HotkeyAction::ToggleWindow {
+                            win_v_handled_by_hook = true;
+                        }
+                        continue;
+                    }
                     let _ = register_hotkey(
                         self.hwnd,
                         BUILTIN_GLOBAL_HOTKEY_BASE + i as i32,
@@ -828,12 +808,7 @@ impl WindowHost {
             }
         }
 
-        for (i, act) in s.custom_actions.iter().enumerate() {
-            if let Some((cm, cvk)) = try_parse_hotkey_gesture(&act.hotkey) {
-                let _ = register_hotkey(self.hwnd, CUSTOM_ACTION_HOTKEY_BASE + i as i32, cm, cvk);
-            }
-            self.registered_custom_hotkeys = i + 1;
-        }
+        WIN_V_ENABLED.store(win_v_handled_by_hook, Ordering::SeqCst);
     }
 
     fn start_recording_hotkey(&mut self, action: HotkeyAction) {
@@ -847,6 +822,8 @@ impl WindowHost {
         // Temporarily unregister global hotkeys so pressing e.g. Alt+V or Ctrl+Alt+C
         // is captured directly by WM_KEYDOWN / WM_SYSKEYDOWN instead of firing WM_HOTKEY!
         self.unregister_all_hotkeys();
+        // Let `Win+V` reach the recorder instead of being swallowed by the Win+V hook
+        WIN_V_ENABLED.store(false, Ordering::SeqCst);
     }
 
     fn cancel_recording_hotkey(&mut self) {
@@ -898,7 +875,8 @@ impl WindowHost {
             return true;
         }
 
-        if action.scope() == HotkeyScope::Global {
+        // `Win+V` is swallowed by CopyBox's own hook, so no RegisterHotKey probe is needed
+        if action.scope() == HotkeyScope::Global && !is_self_managed_gesture(parsed) {
             let probe_id = BUILTIN_GLOBAL_HOTKEY_BASE;
             let ok = register_hotkey(self.hwnd, probe_id, parsed.win32_mods(), parsed.vk);
             if !ok {
@@ -1028,18 +1006,6 @@ impl WindowHost {
                     self.run_single_ocr(&img);
                 }
             }
-            HotkeyAction::SysSnip => {
-                let _ = open_url_or_uri("ms-screenclip:");
-            }
-            HotkeyAction::SysToggleTheme => {
-                self.dispatch_action(UiAction::SysToggleWinTheme, 0.0);
-            }
-            HotkeyAction::SysMicMute => {
-                self.dispatch_action(UiAction::SysToggleMicMute, 0.0);
-            }
-            HotkeyAction::SysClearClipboard => {
-                self.dispatch_action(UiAction::SysClearClipboard, 0.0);
-            }
             _ => {}
         }
     }
@@ -1155,7 +1121,7 @@ impl WindowHost {
             HotkeyAction::InAppSwitchTab => {
                 if self.uses_compact_layout() {
                     let next = if self.state.sidebar_view == SidebarView::Clipboard {
-                        SidebarView::Actions
+                        SidebarView::Settings
                     } else {
                         SidebarView::Clipboard
                     };
@@ -1389,7 +1355,6 @@ impl WindowHost {
                 _ => {}
             }
         }
-        self.sync_hw_timer();
 
         if self.is_cursor_mode() && self.visible {
             self.cancel_hover_preview();
@@ -2361,6 +2326,32 @@ impl WindowHost {
             !self.is_sidebar_mode(),
             &mon,
             self.dpi_scale,
+    /// Installs the always-on low-level keyboard hook that takes over `Win+V` system-wide.
+    fn install_win_v_hook(&mut self) {
+        if self.win_v_hook.is_some() {
+            return;
+        }
+        WIN_V_HWND.store(self.hwnd.0 as isize, Ordering::SeqCst);
+        unsafe {
+            let hmod: windows::Win32::Foundation::HINSTANCE = GetModuleHandleW(None)
+                .map(Into::into)
+                .unwrap_or_default();
+            if let Ok(hh) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(low_level_win_v_proc), hmod, 0) {
+                self.win_v_hook = Some(hh);
+            }
+        }
+    }
+
+    fn uninstall_win_v_hook(&mut self) {
+        WIN_V_HWND.store(0, Ordering::SeqCst);
+        WIN_V_ENABLED.store(false, Ordering::SeqCst);
+        if let Some(hh) = self.win_v_hook.take() {
+            unsafe {
+                let _ = UnhookWindowsHookEx(hh);
+            }
+        }
+    }
+
         );
     }
 
@@ -2402,7 +2393,7 @@ impl WindowHost {
     }
 
     /// Explicitly activates CopyBox ONLY when the user intentionally focuses a text input
-    /// (Search, Scratchpad, AddTag, AddAction, Blacklist) or records a Hotkey, enabling full IME.
+    /// (Search, Scratchpad, AddTag, Blacklist) or records a Hotkey, enabling full IME.
     fn activate_for_input(&mut self) {
         self.uninstall_noactivate_kb_hook();
         unsafe {
@@ -2749,7 +2740,6 @@ impl WindowHost {
             } else {
                 self.uninstall_noactivate_kb_hook();
             }
-            self.sync_hw_timer();
         }
 
         play_pop_cue(&self.state.settings_mgr.settings);
@@ -2772,7 +2762,6 @@ impl WindowHost {
         self.ensure_noactivate_style();
         unsafe {
             let _ = KillTimer(self.hwnd, TIMER_MEM_REFRESH);
-            let _ = KillTimer(self.hwnd, TIMER_HW_SYNC);
             let _ = KillTimer(self.hwnd, TIMER_CLICK_OUTSIDE);
             let _ = KillTimer(self.hwnd, TIMER_DRAG_AUTOSCROLL);
         }
@@ -2894,7 +2883,6 @@ impl WindowHost {
         self.ensure_noactivate_style();
         unsafe {
             let _ = KillTimer(self.hwnd, TIMER_MEM_REFRESH);
-            let _ = KillTimer(self.hwnd, TIMER_HW_SYNC);
             let _ = KillTimer(self.hwnd, TIMER_CLICK_OUTSIDE);
             let _ = SetTimer(self.hwnd, TIMER_IDLE_TRIM, 5000, None);
         }
@@ -2934,48 +2922,6 @@ impl WindowHost {
         } else {
             self.show_window_ex(false, from_hotkey);
         }
-    }
-
-    fn sync_hw_timer(&mut self) {
-        let need_hw = self.visible
-            && self.uses_compact_layout()
-            && self.state.sidebar_view == SidebarView::Actions;
-        unsafe {
-            if need_hw {
-                let _ = SetTimer(self.hwnd, TIMER_HW_SYNC, 900, None);
-                self.trigger_hw_poll_async();
-            } else {
-                let _ = KillTimer(self.hwnd, TIMER_HW_SYNC);
-            }
-        }
-    }
-
-    fn trigger_hw_poll_async(&self) {
-        {
-            let mut g = self.hw_snap.lock().unwrap();
-            if g.busy {
-                return;
-            }
-            g.busy = true;
-        }
-        let snap = self.hw_snap.clone();
-        let hwnd_raw = self.hwnd.0 as isize;
-        std::thread::spawn(move || {
-            let brightness = get_screen_brightness();
-            let (volume, vol_muted) = get_master_volume();
-            let media = query_current_media();
-            {
-                let mut g = snap.lock().unwrap();
-                g.brightness = brightness;
-                g.volume = volume;
-                g.vol_muted = vol_muted;
-                g.media = media;
-                g.busy = false;
-            }
-            unsafe {
-                let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_APP_HARDWARE_SYNC, WPARAM(0), LPARAM(0));
-            }
-        });
     }
 
     fn step_window_anim(&mut self) {
@@ -3605,27 +3551,6 @@ impl WindowHost {
         }
         let ratio = ((px_dip - track.x) / track.w).clamp(0.0, 1.0);
         match action {
-            UiAction::SliderBrightness => {
-                let val = (ratio * 100.0).round() as i32;
-                if val != self.state.brightness {
-                    self.state.brightness = val;
-                    self.last_slider_change = Instant::now();
-                    PENDING_BRIGHTNESS.store(val, Ordering::SeqCst);
-                    kick_hw_slider_worker();
-                    self.invalidate();
-                }
-            }
-            UiAction::SliderVolume => {
-                let val = (ratio * 100.0).round() as i32;
-                if val != self.state.volume {
-                    self.state.volume = val;
-                    self.state.vol_muted = false;
-                    self.last_slider_change = Instant::now();
-                    PENDING_VOLUME.store(val, Ordering::SeqCst);
-                    kick_hw_slider_worker();
-                    self.invalidate();
-                }
-            }
             UiAction::SliderOpacity => {
                 // ratio 0.0 -> 0% transparency (1.0 opacity); ratio 1.0 -> 85% transparency (0.15 opacity)
                 let transp = (ratio * 0.85).clamp(0.0, 0.85);
@@ -3788,7 +3713,6 @@ impl WindowHost {
                 self.cancel_recording_hotkey();
                 self.state.sidebar_view = view;
                 self.state.focused = FocusedField::None;
-                self.sync_hw_timer();
             }
             UiAction::OpenSettings => {
                 self.cancel_recording_hotkey();
@@ -3796,7 +3720,6 @@ impl WindowHost {
                 self.state.focused = FocusedField::None;
                 if self.uses_compact_layout() {
                     self.state.sidebar_view = SidebarView::Settings;
-                    self.sync_hw_timer();
                 } else {
                     self.state.overlay = if self.state.overlay == ActiveOverlay::CenteredSettings
                         || self.state.overlay == ActiveOverlay::CenteredHotkeys
@@ -4222,86 +4145,10 @@ impl WindowHost {
                 self.state.paste_queue.retain(|q| q.id != id);
                 self.state.reload_all();
             }
-            UiAction::MediaPrev => control_media(MediaAction::Previous),
-            UiAction::MediaPlayPause => {
-                control_media(MediaAction::TogglePlayPause);
-                self.state.media.is_playing = !self.state.media.is_playing;
-            }
-            UiAction::MediaNext => control_media(MediaAction::Next),
-            UiAction::SysOpenWifi => {
-                let _ = open_url_or_uri("ms-settings:network-wifi");
-            }
-            UiAction::SysOpenBluetooth => {
-                let _ = open_url_or_uri("ms-settings:bluetooth");
-            }
-            UiAction::SysOpenSettings => {
-                let _ = open_url_or_uri("ms-settings:");
-            }
-            UiAction::SysOpenSnip => {
-                if !self.state.is_pinned {
-                    self.dismiss_window(false);
-                }
-                let _ = open_url_or_uri("ms-screenclip:");
-            }
-            UiAction::SysToggleWinTheme => {
-                if let Some(is_dark) = toggle_windows_theme() {
-                    let key = if is_dark {
-                        "ToastThemeToggledDark"
-                    } else {
-                        "ToastThemeToggledLight"
-                    };
-                    self.state.set_toast(tr(&lang, key));
-                }
-            }
-            UiAction::SysToggleMicMute => {
-                if let Some(muted) = toggle_mic_mute() {
-                    let key = if muted {
-                        "ToastMicMuted"
-                    } else {
-                        "ToastMicUnmuted"
-                    };
-                    self.state.set_toast(tr(&lang, key));
-                }
-            }
-            UiAction::SysClearClipboard => {
-                self.state.clip_guard.suppress_internal(1000);
-                if clear_system_clipboard() {
-                    self.state.set_toast(tr(&lang, "ToastClipboardCleared"));
-                }
-            }
-            UiAction::RunCustomAction(idx) => {
-                if let Some(act) = self.state.settings_mgr.settings.custom_actions.get(idx).cloned() {
-                    if !self.state.is_pinned {
-                        self.dismiss_window(false);
-                    }
-                    let _ = execute_custom_action(&act);
-                }
-            }
-            UiAction::DeleteCustomAction(idx) => {
-                if idx < self.state.settings_mgr.settings.custom_actions.len() {
-                    self.state.settings_mgr.settings.custom_actions.remove(idx);
-                    let _ = self.state.settings_mgr.save();
-                    self.register_all_hotkeys();
-                }
-            }
-            UiAction::OpenAddActionOverlay => {
-                self.state.add_action_name.clear();
-                self.state.add_action_cmd.clear();
-                self.state.add_action_hotkey.clear();
-                self.state.add_action_activate = true;
-                self.state.overlay = ActiveOverlay::AddAction;
-                self.state.focused = FocusedField::AddActionName;
-                self.activate_for_input();
-            }
-            UiAction::SliderBrightness
-            | UiAction::SliderVolume
-            | UiAction::SliderOpacity
+            UiAction::SliderOpacity
             | UiAction::SliderSidebarHeight
             | UiAction::SliderFontSize => {
                 self.handle_slider_at(&action, click_x);
-            }
-            UiAction::ToggleVolumeMute => {
-                self.state.vol_muted = toggle_master_mute();
             }
             UiAction::SetWindowMode(mode) => {
                 if !self.state.settings_mgr.settings.window_mode.eq_ignore_ascii_case(mode) {
@@ -4310,7 +4157,6 @@ impl WindowHost {
                     let _ = self.state.settings_mgr.save();
                     self.state.overlay = ActiveOverlay::None;
                     self.state.sidebar_view = SidebarView::Clipboard;
-                    self.sync_hw_timer();
                     self.sync_window_mode_styles(true);
                     return;
                 }
@@ -4663,26 +4509,6 @@ impl WindowHost {
                         let _ = self.state.db.insert_item(&mut it);
                     }
                     self.state.reload_all();
-                }
-                self.state.overlay = ActiveOverlay::None;
-                self.state.focused = FocusedField::None;
-            }
-            UiAction::AddActionToggleActivate => {
-                self.state.add_action_activate = !self.state.add_action_activate;
-            }
-            UiAction::AddActionSave => {
-                let name = self.state.add_action_name.text.trim().to_string();
-                let cmd = self.state.add_action_cmd.text.trim().to_string();
-                let hk = self.state.add_action_hotkey.text.trim().to_string();
-                if !name.is_empty() && !cmd.is_empty() {
-                    let mut item = CustomActionItem::default();
-                    item.name = name;
-                    item.command_or_path = cmd;
-                    item.hotkey = hk;
-                    item.activate_existing_instance = self.state.add_action_activate;
-                    self.state.settings_mgr.settings.custom_actions.push(item);
-                    let _ = self.state.settings_mgr.save();
-                    self.register_all_hotkeys();
                 }
                 self.state.overlay = ActiveOverlay::None;
                 self.state.focused = FocusedField::None;
@@ -5219,7 +5045,6 @@ unsafe extern "system" fn main_wnd_proc(
                     h.state.dragging_slider = None;
                     h.hover_pt = None;
                     let _ = KillTimer(hwnd, TIMER_MEM_REFRESH);
-                    let _ = KillTimer(hwnd, TIMER_HW_SYNC);
                     let _ = SetTimer(hwnd, TIMER_IDLE_TRIM, 5000, None);
                 }
                 return LRESULT(0);
@@ -5270,11 +5095,6 @@ unsafe extern "system" fn main_wnd_proc(
                     let idx = (id - BUILTIN_GLOBAL_HOTKEY_BASE) as usize;
                     if let Some(&act) = HotkeyAction::ALL_GLOBAL.get(idx) {
                         h.execute_global_hotkey(act);
-                    }
-                } else if id >= CUSTOM_ACTION_HOTKEY_BASE {
-                    let idx = (id - CUSTOM_ACTION_HOTKEY_BASE) as usize;
-                    if let Some(act) = h.state.settings_mgr.settings.custom_actions.get(idx).cloned() {
-                        let _ = execute_custom_action(&act);
                     }
                 }
             }
@@ -5330,11 +5150,6 @@ unsafe extern "system" fn main_wnd_proc(
                         if h.visible && h.window_anim.is_none() {
                             h.state.memory_text = get_formatted_memory_usage();
                             h.invalidate();
-                        }
-                    }
-                    TIMER_HW_SYNC => {
-                        if h.visible {
-                            h.trigger_hw_poll_async();
                         }
                     }
                     TIMER_IDLE_TRIM => {
@@ -5643,9 +5458,7 @@ unsafe extern "system" fn main_wnd_proc(
                         h.cancel_recording_hotkey();
                     }
                     match act {
-                        UiAction::SliderBrightness
-                        | UiAction::SliderVolume
-                        | UiAction::SliderOpacity
+                        UiAction::SliderOpacity
                         | UiAction::SliderSidebarHeight
                         | UiAction::SliderFontSize => {
                             h.state.dragging_slider = Some(act.clone());
@@ -6181,9 +5994,6 @@ unsafe extern "system" fn main_wnd_proc(
                             FocusedField::AddTagName => FocusedField::AddTagIcon,
                             FocusedField::AddTagIcon => FocusedField::AddTagTemplate,
                             FocusedField::AddTagTemplate => FocusedField::AddTagName,
-                            FocusedField::AddActionName => FocusedField::AddActionCmd,
-                            FocusedField::AddActionCmd => FocusedField::AddActionHotkey,
-                            FocusedField::AddActionHotkey => FocusedField::AddActionName,
                             FocusedField::EditCardSummary => FocusedField::EditCardBody,
                             other => other,
                         };
@@ -6212,12 +6022,6 @@ unsafe extern "system" fn main_wnd_proc(
                             }
                             FocusedField::AddTagName | FocusedField::AddTagIcon => {
                                 h.dispatch_action(UiAction::AddTagSave, 0.0);
-                                return LRESULT(0);
-                            }
-                            FocusedField::AddActionName
-                            | FocusedField::AddActionCmd
-                            | FocusedField::AddActionHotkey => {
-                                h.dispatch_action(UiAction::AddActionSave, 0.0);
                                 return LRESULT(0);
                             }
                             _ => return LRESULT(0),
@@ -6479,24 +6283,6 @@ unsafe extern "system" fn main_wnd_proc(
             }
             LRESULT(0)
         }
-        WM_APP_HARDWARE_SYNC => {
-            if let Some(h) = get_host(hwnd) {
-                let (br, vol, muted, media) = {
-                    let g = h.hw_snap.lock().unwrap();
-                    (g.brightness, g.volume, g.vol_muted, g.media.clone())
-                };
-                if h.state.dragging_slider.is_none()
-                    && h.last_slider_change.elapsed().as_millis() >= 750
-                {
-                    h.state.brightness = br;
-                    h.state.volume = vol;
-                    h.state.vol_muted = muted;
-                }
-                h.state.media = media;
-                h.invalidate();
-            }
-            LRESULT(0)
-        }
         WM_APP_OUTSIDE_CLICK => {
             if let Some(h) = get_host(hwnd) {
                 let on_taskbar = wparam.0 != 0;
@@ -6549,6 +6335,14 @@ unsafe extern "system" fn main_wnd_proc(
             }
             LRESULT(0)
         }
+        WM_APP_WIN_V => {
+            if let Some(h) = get_host(hwnd) {
+                if h.state.recording_hotkey.is_none() && !h.in_modal_dialog {
+                    h.execute_global_hotkey(HotkeyAction::ToggleWindow);
+                }
+            }
+            LRESULT(0)
+        }
         WM_APP_ANIM_TICK => {
             if let Some(h) = get_host(hwnd) {
                 h.step_window_anim();
@@ -6568,7 +6362,6 @@ unsafe extern "system" fn main_wnd_proc(
                 h.unregister_all_hotkeys();
                 let _ = KillTimer(hwnd, TIMER_EDGE_POLL);
                 let _ = KillTimer(hwnd, TIMER_MEM_REFRESH);
-                let _ = KillTimer(hwnd, TIMER_HW_SYNC);
                 let _ = KillTimer(hwnd, TIMER_IDLE_TRIM);
                 let _ = KillTimer(hwnd, TIMER_CLICK_OUTSIDE);
                 let _ = KillTimer(hwnd, TIMER_HOVER_PREVIEW);
@@ -6578,6 +6371,7 @@ unsafe extern "system" fn main_wnd_proc(
                 stop_vsync_anim_pacer();
                 h.uninstall_outside_mouse_hook();
                 h.uninstall_noactivate_kb_hook();
+                h.uninstall_win_v_hook();
                 h.preview_popup.destroy();
                 h.thumbs.clear();
                 h.rt = None;
@@ -6713,8 +6507,6 @@ pub fn run_app(
             } else {
                 Instant::now() - Duration::from_secs(10)
             },
-            last_slider_change: Instant::now() - Duration::from_secs(10),
-            registered_custom_hotkeys: 0,
             db_dirty: false,
             chrome_dirty: true,
             shown_at: Instant::now(),
@@ -6728,7 +6520,6 @@ pub fn run_app(
             pending_preview_idx: None,
             lan_queue: Arc::new(Mutex::new(Vec::new())),
             drop_queue: Arc::new(Mutex::new(Vec::new())),
-            hw_snap: Arc::new(Mutex::new(HwSnapshot::default())),
         });
 
         let raw = &mut *host as *mut WindowHost;
@@ -6756,6 +6547,7 @@ pub fn run_app(
         }
         let clip_ok = attach_clipboard_listener(hwnd);
         host.register_all_hotkeys();
+        host.install_win_v_hook();
         let _ = SetTimer(hwnd, TIMER_EDGE_POLL, 50, None);
 
         // Start cleanly in hidden/idle state + schedule post-shell-init trim

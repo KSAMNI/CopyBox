@@ -11,7 +11,6 @@ use copybox_core::models::{ClipboardItem, CustomTagItem, DbStats};
 use copybox_core::qrcode::QrMatrix;
 use copybox_core::settings::SettingsManager;
 use copybox_win::clipboard::ClipboardGuard;
-use copybox_win::media::MediaInfo;
 use windows::Win32::Foundation::HWND;
 
 use crate::gfx::RectF;
@@ -21,7 +20,6 @@ use crate::text_input::TextFieldState;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarView {
     Clipboard,
-    Actions,
     Settings,
     Hotkeys,
 }
@@ -31,7 +29,6 @@ pub enum ActiveOverlay {
     None,
     LanSync,
     AddTag,
-    AddAction,
     EditCard,
     CenteredSettings,
     CenteredHotkeys,
@@ -47,9 +44,6 @@ pub enum FocusedField {
     AddTagName,
     AddTagIcon,
     AddTagTemplate,
-    AddActionName,
-    AddActionCmd,
-    AddActionHotkey,
     EditCardSummary,
     EditCardBody,
 }
@@ -109,24 +103,6 @@ pub enum UiAction {
     CardContextMenu(i64),
     CardDelete(i64),
 
-    // Quick Actions Dashboard
-    MediaPrev,
-    MediaPlayPause,
-    MediaNext,
-    SysOpenWifi,
-    SysOpenBluetooth,
-    SysOpenSettings,
-    SysOpenSnip,
-    SysToggleWinTheme,
-    SysToggleMicMute,
-    SysClearClipboard,
-    RunCustomAction(usize),
-    DeleteCustomAction(usize),
-    OpenAddActionOverlay,
-    SliderBrightness,
-    SliderVolume,
-    ToggleVolumeMute,
-
     // Settings Controls
     SetWindowMode(&'static str),
     SetCursorPanelStyle(&'static str),
@@ -182,8 +158,6 @@ pub enum UiAction {
     LanStopService,
     OverlayCancel,
     AddTagSave,
-    AddActionToggleActivate,
-    AddActionSave,
     EditCardFormatJson,
     EditCardStripBlanks,
     EditCardTrimLines,
@@ -261,12 +235,6 @@ pub struct AppState {
     pub add_tag_icon: TextFieldState,
     pub add_tag_template: TextFieldState,
 
-    // Add Action modal fields
-    pub add_action_name: TextFieldState,
-    pub add_action_cmd: TextFieldState,
-    pub add_action_hotkey: TextFieldState,
-    pub add_action_activate: bool,
-
     // Inline Text Card Editor fields (v4.9.0)
     pub edit_card_id: Option<i64>,
     pub edit_card_is_code: bool,
@@ -291,11 +259,6 @@ pub struct AppState {
     pub dragging_slider: Option<UiAction>,
     pub slider_track_rect: RectF,
 
-    // System hardware & live telemetry
-    pub brightness: i32,
-    pub volume: i32,
-    pub vol_muted: bool,
-    pub media: MediaInfo,
     pub memory_text: String,
     pub toast: Option<(String, Instant)>,
 
@@ -364,10 +327,6 @@ impl AppState {
             add_tag_name: TextFieldState::new(""),
             add_tag_icon: TextFieldState::new("#"),
             add_tag_template: TextFieldState::new(""),
-            add_action_name: TextFieldState::new(""),
-            add_action_cmd: TextFieldState::new(""),
-            add_action_hotkey: TextFieldState::new(""),
-            add_action_activate: true,
             edit_card_id: None,
             edit_card_is_code: false,
             edit_orig_content: String::new(),
@@ -384,10 +343,6 @@ impl AppState {
             recording_hotkey: None,
             dragging_slider: None,
             slider_track_rect: RectF::default(),
-            brightness: 100,
-            volume: 50,
-            vol_muted: false,
-            media: MediaInfo::default(),
             memory_text: copybox_win::memory::get_formatted_memory_usage(),
             toast: None,
             lan_server: None,
@@ -547,9 +502,6 @@ impl AppState {
             FocusedField::AddTagName => Some(&mut self.add_tag_name),
             FocusedField::AddTagIcon => Some(&mut self.add_tag_icon),
             FocusedField::AddTagTemplate => Some(&mut self.add_tag_template),
-            FocusedField::AddActionName => Some(&mut self.add_action_name),
-            FocusedField::AddActionCmd => Some(&mut self.add_action_cmd),
-            FocusedField::AddActionHotkey => Some(&mut self.add_action_hotkey),
             FocusedField::EditCardSummary => Some(&mut self.edit_summary_input),
             FocusedField::EditCardBody | FocusedField::None => None,
         }

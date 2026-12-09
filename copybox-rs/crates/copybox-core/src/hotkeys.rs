@@ -23,10 +23,6 @@ pub enum HotkeyAction {
     OpenSettings,
     PinLatestImage,
     OcrLatestImage,
-    SysSnip,
-    SysToggleTheme,
-    SysMicMute,
-    SysClearClipboard,
 
     // --- In-app hotkeys (active when CopyBox window is open) ---
     InAppSearch,
@@ -63,10 +59,6 @@ impl HotkeyAction {
         HotkeyAction::OpenSettings,
         HotkeyAction::PinLatestImage,
         HotkeyAction::OcrLatestImage,
-        HotkeyAction::SysSnip,
-        HotkeyAction::SysToggleTheme,
-        HotkeyAction::SysMicMute,
-        HotkeyAction::SysClearClipboard,
     ];
 
     pub const ALL_IN_APP: &'static [HotkeyAction] = &[
@@ -104,10 +96,6 @@ impl HotkeyAction {
             Self::OpenSettings => "open_settings",
             Self::PinLatestImage => "pin_latest_image",
             Self::OcrLatestImage => "ocr_latest_image",
-            Self::SysSnip => "sys_snip",
-            Self::SysToggleTheme => "sys_toggle_theme",
-            Self::SysMicMute => "sys_mic_mute",
-            Self::SysClearClipboard => "sys_clear_clipboard",
             Self::InAppSearch => "in_app_search",
             Self::InAppPaste => "in_app_paste",
             Self::InAppPastePlain => "in_app_paste_plain",
@@ -142,18 +130,14 @@ impl HotkeyAction {
             | Self::OpenLanSync
             | Self::OpenSettings
             | Self::PinLatestImage
-            | Self::OcrLatestImage
-            | Self::SysSnip
-            | Self::SysToggleTheme
-            | Self::SysMicMute
-            | Self::SysClearClipboard => HotkeyScope::Global,
+            | Self::OcrLatestImage => HotkeyScope::Global,
             _ => HotkeyScope::InApp,
         }
     }
 
     pub const fn default_gesture(self) -> &'static str {
         match self {
-            Self::ToggleWindow => "Alt+V",
+            Self::ToggleWindow => "Win+V",
             Self::ExternalBatch => "Ctrl+Alt+C",
             Self::PasteNextQueue => "",
             Self::PastePlainLatest => "",
@@ -165,10 +149,6 @@ impl HotkeyAction {
             Self::OpenSettings => "",
             Self::PinLatestImage => "",
             Self::OcrLatestImage => "",
-            Self::SysSnip => "",
-            Self::SysToggleTheme => "",
-            Self::SysMicMute => "",
-            Self::SysClearClipboard => "",
             Self::InAppSearch => "Ctrl+F",
             Self::InAppPaste => "Enter",
             Self::InAppPastePlain => "Shift+Enter",
@@ -204,10 +184,6 @@ impl HotkeyAction {
             Self::OpenSettings => "HkOpenSettings",
             Self::PinLatestImage => "HkPinLatestImage",
             Self::OcrLatestImage => "HkOcrLatestImage",
-            Self::SysSnip => "HkSysSnip",
-            Self::SysToggleTheme => "HkSysToggleTheme",
-            Self::SysMicMute => "HkSysMicMute",
-            Self::SysClearClipboard => "HkSysClearClipboard",
             Self::InAppSearch => "HkInAppSearch",
             Self::InAppPaste => "HkInAppPaste",
             Self::InAppPastePlain => "HkInAppPastePlain",
@@ -483,6 +459,11 @@ pub fn is_valid_for_scope(g: ParsedGesture, scope: HotkeyScope) -> bool {
         HotkeyScope::InApp => true,
     }
 }
+/// True for gestures that CopyBox intercepts with its own low-level keyboard hook
+/// because Windows reserves them system-wide (e.g. `Win+V`, owned by the shell).
+pub fn is_self_managed_gesture(g: ParsedGesture) -> bool {
+    g.win && !g.ctrl && !g.alt && !g.shift && g.vk == 0x56
+}
 
 /// Returns the effective gesture string for `action`, honoring legacy `HotkeyModifiers`/`HotkeyKey`
 /// when `hotkey_bindings` does not yet have an explicit entry for `ToggleWindow`.
@@ -557,7 +538,7 @@ pub fn set_binding(settings: &mut AppSettings, action: HotkeyAction, gesture: &s
 /// Resets all built-in shortcut bindings back to defaults.
 pub fn reset_all_bindings(settings: &mut AppSettings) {
     settings.hotkey_bindings = BTreeMap::new();
-    settings.hotkey_modifiers = "Alt".to_string();
+    settings.hotkey_modifiers = "Win".to_string();
     settings.hotkey_key = "V".to_string();
 }
 
@@ -628,9 +609,9 @@ mod tests {
         assert!(is_valid_for_scope(f8, HotkeyScope::Global));
 
         let mut s = AppSettings::default();
-        assert_eq!(effective_binding(&s, HotkeyAction::ToggleWindow), "Alt+V");
+        assert_eq!(effective_binding(&s, HotkeyAction::ToggleWindow), "Win+V");
         assert_eq!(
-            find_conflict(&s, HotkeyAction::ExternalBatch, "alt+v"),
+            find_conflict(&s, HotkeyAction::ExternalBatch, "win+v"),
             Some(HotkeyAction::ToggleWindow)
         );
         assert_eq!(find_conflict(&s, HotkeyAction::ExternalBatch, "Ctrl+Alt+B"), None);
@@ -650,7 +631,7 @@ mod tests {
 
         reset_all_bindings(&mut s);
         assert_eq!(effective_binding(&s, HotkeyAction::InAppPin), "P");
-        assert_eq!(effective_binding(&s, HotkeyAction::ToggleWindow), "Alt+V");
+        assert_eq!(effective_binding(&s, HotkeyAction::ToggleWindow), "Win+V");
     }
 
     #[test]

@@ -1,6 +1,5 @@
 pub mod clipboard;
 pub mod hotkey;
-pub mod media;
 pub mod memory;
 pub mod ocr;
 pub mod ole_dnd;
@@ -69,12 +68,7 @@ mod tests {
     }
 
     #[test]
-    fn test_wasapi_and_media_and_dib_alpha_fix() {
-        let (vol, _muted) = sys_ctrl::get_master_volume();
-        assert!((0..=100).contains(&vol));
-
-        let _media = media::query_current_media();
-
+    fn test_dib_alpha_fix() {
         let mut fake_dib = vec![10, 20, 30, 0, 40, 50, 60, 0];
         clipboard::fix_dib_zero_alpha(&mut fake_dib);
         assert_eq!(fake_dib[3], 255);

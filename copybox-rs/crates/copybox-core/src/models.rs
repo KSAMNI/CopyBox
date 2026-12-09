@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", default)]
@@ -60,8 +59,6 @@ pub struct AppSettings {
     pub backdrop_material: String,
     pub enable_sound_effects: bool,
     pub scratchpad_content: String,
-
-    pub custom_actions: Vec<CustomActionItem>,
 }
 
 impl Default for AppSettings {
@@ -69,7 +66,7 @@ impl Default for AppSettings {
         Self {
             follow_app_directory: true,
             storage_directory: String::new(),
-            hotkey_modifiers: "Alt".to_string(),
+            hotkey_modifiers: "Win".to_string(),
             hotkey_key: "V".to_string(),
             hotkey_bindings: BTreeMap::new(),
             window_mode: "Sidebar".to_string(),
@@ -113,32 +110,6 @@ impl Default for AppSettings {
             backdrop_material: "Default".to_string(),
             enable_sound_effects: false,
             scratchpad_content: String::new(),
-            custom_actions: vec![
-                CustomActionItem {
-                    id: "screenclip".to_string(),
-                    name: "屏幕截图".to_string(),
-                    icon: "✂️".to_string(),
-                    command_or_path: "ms-screenclip:".to_string(),
-                    activate_existing_instance: true,
-                    hotkey: String::new(),
-                },
-                CustomActionItem {
-                    id: "calc".to_string(),
-                    name: "计算器".to_string(),
-                    icon: String::new(),
-                    command_or_path: "calc".to_string(),
-                    activate_existing_instance: true,
-                    hotkey: String::new(),
-                },
-                CustomActionItem {
-                    id: "taskmgr".to_string(),
-                    name: "任务管理".to_string(),
-                    icon: String::new(),
-                    command_or_path: "taskmgr".to_string(),
-                    activate_existing_instance: true,
-                    hotkey: String::new(),
-                },
-            ],
         }
     }
 }
@@ -176,30 +147,6 @@ impl AppSettings {
         self.cursor_compact_height_dip = 560;
         self.cursor_wide_width_dip = 780;
         self.cursor_wide_height_dip = 500;
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "PascalCase", default)]
-pub struct CustomActionItem {
-    pub id: String,
-    pub name: String,
-    pub icon: String,
-    pub command_or_path: String,
-    pub activate_existing_instance: bool,
-    pub hotkey: String,
-}
-
-impl Default for CustomActionItem {
-    fn default() -> Self {
-        Self {
-            id: Uuid::new_v4().simple().to_string(),
-            name: String::new(),
-            icon: String::new(),
-            command_or_path: String::new(),
-            activate_existing_instance: true,
-            hotkey: String::new(),
-        }
     }
 }
 
