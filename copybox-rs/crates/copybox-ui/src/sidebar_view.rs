@@ -1262,6 +1262,12 @@ pub fn draw_settings_content(
             RectF::new(scroll_area.x + pad, y, w, 26.0),
             &[
                 (
+                    "Ctrl+Alt+V",
+                    cur_hk.eq_ignore_ascii_case("Ctrl+Alt+V")
+                        || cur_hk.eq_ignore_ascii_case("Control+Alt+V"),
+                    UiAction::SetMainHotkey("Ctrl+Alt", "V"),
+                ),
+                (
                     "Win+V",
                     cur_hk.eq_ignore_ascii_case("Win+V"),
                     UiAction::SetMainHotkey("Win", "V"),

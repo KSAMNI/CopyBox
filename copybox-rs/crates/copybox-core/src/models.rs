@@ -66,7 +66,7 @@ impl Default for AppSettings {
         Self {
             follow_app_directory: true,
             storage_directory: String::new(),
-            hotkey_modifiers: "Win".to_string(),
+            hotkey_modifiers: "Ctrl+Alt".to_string(),
             hotkey_key: "V".to_string(),
             hotkey_bindings: BTreeMap::new(),
             window_mode: "Sidebar".to_string(),

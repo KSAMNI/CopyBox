@@ -341,11 +341,6 @@ unsafe extern "system" fn low_level_win_v_proc(
         let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
         let enabled = WIN_V_ENABLED.load(Ordering::Relaxed);
-        win_v_debug(&format!(
-            "ev vk=0x{vk:02X} down={is_down} up={is_up} inj={} enabled={enabled}",
-            (kb.flags.0 & LLKHF_INJECTED.0) != 0
-        ));
-
         // Any keyboard activity refreshes the Win-held timestamp, so a Win state that was never
         // cleared (hook removed by Windows, UAC secure desktop, ...) expires instead of turning
         // every later `v` into a fake Win+V.

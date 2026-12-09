@@ -760,8 +760,8 @@ fn seed_if_empty(conn: &Connection) -> rusqlite::Result<()> {
         ),
         (
             "Text",
-            "欢迎使用 CopyBox v4.10.1 纯 Rust 原生版：极速启动、跟随鼠标浮窗、自由缩放与在线文本编辑。",
-            "欢迎使用 CopyBox v4.10.1 纯 Rust 原生版",
+            "欢迎使用 CopyBox v4.10.2 纯 Rust 原生版：极速启动、跟随鼠标浮窗、自由缩放与在线文本编辑。",
+            "欢迎使用 CopyBox v4.10.2 纯 Rust 原生版",
             "CopyBox",
             "CopyBox.exe",
         ),

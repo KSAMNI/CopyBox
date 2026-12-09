@@ -137,7 +137,7 @@ impl HotkeyAction {
 
     pub const fn default_gesture(self) -> &'static str {
         match self {
-            Self::ToggleWindow => "Win+V",
+            Self::ToggleWindow => "Ctrl+Alt+V",
             Self::ExternalBatch => "Ctrl+Alt+C",
             Self::PasteNextQueue => "",
             Self::PastePlainLatest => "",
@@ -538,7 +538,7 @@ pub fn set_binding(settings: &mut AppSettings, action: HotkeyAction, gesture: &s
 /// Resets all built-in shortcut bindings back to defaults.
 pub fn reset_all_bindings(settings: &mut AppSettings) {
     settings.hotkey_bindings = BTreeMap::new();
-    settings.hotkey_modifiers = "Win".to_string();
+    settings.hotkey_modifiers = "Ctrl+Alt".to_string();
     settings.hotkey_key = "V".to_string();
 }
 
@@ -609,9 +609,12 @@ mod tests {
         assert!(is_valid_for_scope(f8, HotkeyScope::Global));
 
         let mut s = AppSettings::default();
-        assert_eq!(effective_binding(&s, HotkeyAction::ToggleWindow), "Win+V");
         assert_eq!(
-            find_conflict(&s, HotkeyAction::ExternalBatch, "win+v"),
+            effective_binding(&s, HotkeyAction::ToggleWindow),
+            "Ctrl+Alt+V"
+        );
+        assert_eq!(
+            find_conflict(&s, HotkeyAction::ExternalBatch, "ctrl+alt+v"),
             Some(HotkeyAction::ToggleWindow)
         );
         assert_eq!(find_conflict(&s, HotkeyAction::ExternalBatch, "Ctrl+Alt+B"), None);
@@ -631,7 +634,10 @@ mod tests {
 
         reset_all_bindings(&mut s);
         assert_eq!(effective_binding(&s, HotkeyAction::InAppPin), "P");
-        assert_eq!(effective_binding(&s, HotkeyAction::ToggleWindow), "Win+V");
+        assert_eq!(
+            effective_binding(&s, HotkeyAction::ToggleWindow),
+            "Ctrl+Alt+V"
+        );
     }
 
     #[test]
