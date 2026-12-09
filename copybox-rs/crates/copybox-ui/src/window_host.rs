@@ -341,6 +341,10 @@ unsafe extern "system" fn low_level_win_v_proc(
         let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
         let enabled = WIN_V_ENABLED.load(Ordering::Relaxed);
+        win_v_debug(&format!(
+            "ev vk=0x{vk:02X} down={is_down} up={is_up} inj={} enabled={enabled}",
+            (kb.flags.0 & LLKHF_INJECTED.0) != 0
+        ));
 
         // Any keyboard activity refreshes the Win-held timestamp, so a Win state that was never
         // cleared (hook removed by Windows, UAC secure desktop, ...) expires instead of turning
@@ -2443,7 +2447,13 @@ impl WindowHost {
             let hmod: windows::Win32::Foundation::HINSTANCE = GetModuleHandleW(None)
                 .map(Into::into)
                 .unwrap_or_default();
-            if let Ok(hh) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(low_level_win_v_proc), hmod, 0) {
+            let res = SetWindowsHookExW(WH_KEYBOARD_LL, Some(low_level_win_v_proc), hmod, 0);
+            win_v_debug(&format!(
+                "hook install ok={} err={}",
+                res.is_ok(),
+                unsafe { windows::Win32::Foundation::GetLastError().0 }
+            ));
+            if let Ok(hh) = res {
                 self.win_v_hook = Some(hh);
             } else {
                 // Hook install failed: never leave Win+V flagged as handled.
