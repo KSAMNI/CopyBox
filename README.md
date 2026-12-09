@@ -57,11 +57,10 @@
 <p align="center">
   <img src="assets/v49_compact_search.png" alt="CopyBox v4.9.0 跟随鼠标精简列表与搜索命中高亮 (Compact List & Search Highlight)" width="31.5%" />
   <img src="assets/v49_settings_cursor.png" alt="CopyBox v4.9.0 偏好设置与顶部实时搜索 (Preferences & Real-Time Settings Search)" width="31.5%" />
-  <img src="assets/v49_actions_dark.png" alt="CopyBox v4.9.0 快捷看板与硬件控制 (Quick Dashboard & Hardware Sliders)" width="31.5%" />
 </p>
 <p align="center">
-  <em>下左：精简列表搜索命中高亮 &nbsp;|&nbsp; 下中：偏好设置（置顶实时搜索、三态窗口模式与自动聚焦开关） &nbsp;|&nbsp; 下右：快捷看板（媒体控制、系统磁贴、亮度/音量滑块与自定义动作）</em><br/>
-  <em>Bottom Left: Compact list with search keyword highlighting &nbsp;|&nbsp; Bottom Center: Settings with pinned live search &amp; 3-way window modes &nbsp;|&nbsp; Bottom Right: Quick Dashboard</em>
+  <em>下左：精简列表搜索命中高亮 &nbsp;|&nbsp; 下中：偏好设置（置顶实时搜索、三态窗口模式与自动聚焦开关）</em><br/>
+  <em>Bottom Left: Compact list with search keyword highlighting &nbsp;|&nbsp; Bottom Center: Settings with pinned live search &amp; 3-way window modes</em>
 </p>
 
 <div align="center">
@@ -89,7 +88,7 @@
 2. **多显示器智能跨屏 & 左右贴边自由定制**：支持 **跟随鼠标所在显示器唤醒（智能多屏）** 或 **固定主显示器唤醒**，内置 Per-Monitor DPI 独立缩放适配；支持 **屏幕右侧贴边** 与 **屏幕左侧贴边** 一键切换；
 3. **全屏防误触与游戏“免打扰模式”**：自动感知 Direct3D 独占全屏游戏、无边框全屏游戏/视频/演示并暂停鼠标边缘唤醒，杜绝打游戏甩鼠标误触弹窗，同时支持托盘与设置面板一键开启强制免打扰；
 4. **开箱即用真便携，数据默认存放在程序根目录**：默认将配置与数据库保存在程序所在根目录，拷入移动硬盘随插随用；同时也支持自由绑定到 **OneDrive / Dropbox / 坚果云** 目录实现零成本私有云同步；
-5. **双重视图架构 & 双形态 100% 同源互通**：集成 `[ 📋 剪贴板中心 ]` 与 `[ ⚡ 快捷看板 ]` 药丸切换，支持 v2.0 侧边栏抽屉与 v1.0 经典居中浮窗无缝切换，所有设置实时双向同步；
+5. **单视图极简架构 & 双形态 100% 同源互通**：`[ 📋 剪贴板中心 ]` 专注剪贴板历史，`[ ⚙ 设置 ]` / `[ ⌨ 快捷键 ]` 独立入口，支持 v2.0 侧边栏抽屉与 v1.0 经典居中浮窗无缝切换，所有设置实时双向同步；
 6. **原生 120FPS 极速性能与刀锋级画质**：100% 纯原生 Rust + Win32 / Direct2D 1.1 / DirectWrite 矢量渲染引擎，零运行时依赖，冷启动仅数毫秒，后台静默内存极低。
 
 ---
@@ -110,20 +109,6 @@
   - **右键上下文菜单**：卡片上单击右键立即呼出上下文菜单（置顶、加入队列、复制、切换敏感明文/掩码、删除）；
   - **右上角 `···` 快捷按钮**：平滑展开卡片操作菜单；
   - **钉住置顶**：置顶项目始终固定在最前部；
-
-### 2. ⚡ 快捷看板 (Quick Dashboard)
-- **正在播放流媒体控制 (Media Controls)**：
-  - 深度集成 Windows SMTC 协议，实时同步当前播放器（网易云音乐、QQ音乐、Spotify 等）的歌曲名、歌手与播放状态，支持上一曲、播放/暂停、下一曲即时操控；
-- **核心系统快捷磁贴**：
-  - WLAN / 网络设置、蓝牙设备面板、Windows 设置、原生屏幕截图一键触达；
-- **自定义快捷动作网格 (Custom Actions)**：
-  - 用户可自由添加常用软件、网址、批处理脚本或终端命令；
-  - **智能原生图标提取 + 自定义 Emoji**：当目标为应用程序（`.exe`）时，默认自动提取并渲染该程序的原生系统图标；同时支持手动填写自定义 Emoji 图标覆盖；
-  - 支持右键点击动作卡片瞬间删除，随心整理工作流；
-- **真实系统屏幕亮度双向滑动调节**：
-  - 范围 0%~100%，与 Windows 真实亮度保持双向同步；采用独立微胶囊底座与高明度暖金黄太阳矢量图标（`#F59E0B`），在暗夜中清晰醒目；
-- **真实系统主音量双向滑动调节与静音控制**：
-  - 采用 Windows 原生 `Segoe MDL2 Assets` 矢量字体，支持静音（`\uE74F`）、低音量（`\uE993`）、中音量（`\uE994`）、高音量（`\uE767`）图标动态状态切换，高亮天蓝着色。
 
 ---
 
@@ -163,7 +148,7 @@ CopyBox 3.0.0 拥有精心打磨的 Fluent 视觉系统，在双形态设置中�
 
 | 快捷键 | 作用说明 |
 | :--- | :--- |
-| `Alt + V` | 全局任意界面快速唤醒 / 隐藏 CopyBox |
+| `Win + V` | 全局任意界面快速唤醒 / 隐藏 CopyBox（接管系统自带剪贴板历史热键） |
 | `屏幕左/右贴边边缘悬停` | 侧边栏贴边收起后，鼠标移至所选贴边侧（右侧或左侧）屏幕边缘自动滑出唤起 |
 | `1` ~ `9` 或 `Alt + 1~9` | 直接秒贴前 1~9 条对应历史内容 |
 | `↑` / `↓` | 在卡片列表中上下快速导航移动 |
@@ -183,7 +168,7 @@ CopyBox 3.0.0 拥有精心打磨的 Fluent 视觉系统，在双形态设置中�
 - **图形与排版引擎**：原生 **Win32 + Direct2D 1.1 + DirectWrite + WIC**（零 WebView2、零 `.NET` 运行时、零重型 UI 框架依赖）
 - **底层系统互操作（`windows` crate）**：
   - `AddClipboardFormatListener`：系统剪贴板低开销异步监听与防自循环守卫
-  - `RegisterHotKey`：全局主热键（默认 `Alt + V`，可自定义）与自定义动作独立全局热键
+  - `RegisterHotKey` + `WH_KEYBOARD_LL`：全局主热键（默认 `Win + V`，可自定义）；`Win+V` 由低层键盘钩子抢先接管并吞掉按键与随后的 Win 抬起，直接屏蔽 Windows 自带剪贴板面板
   - `ImmSetCompositionWindow`：IMM32 中文输入法候选窗光标精准跟随
   - `IDataObject` / `IDropSource` / `DoDragDrop`：原生 COM OLE 跨应用文本、图片与文件拖放
   - `DwmSetWindowAttribute` / `DwmExtendFrameIntoClientArea`：Windows 11 原生云母 (Mica) / 亚克力 (Acrylic) / 圆角与 0%–85% 实时透明度
@@ -289,13 +274,6 @@ Windows' built-in clipboard history frequently suffers from sluggish popups, slo
 - **Category Filter Pills**: Fast filter tabs for `All`, `Text`, `Images`, `Code`, and `Pinned`;
 - **Interactive Rich Context**: Right-click context menus, expandable `···` action bars, warm golden pin badges, and one-click copying/deletion.
 
-### 2. ⚡ Quick Dashboard
-- **Now Playing Media Controls**: Deep integration with Windows SMTC (System Media Transport Controls) to view track titles and control Play/Pause/Skip for Spotify, Netease Cloud Music, QQ Music, etc.;
-- **Core System Quick Tiles**: Instant access to WLAN, Bluetooth devices, Windows Settings, and Screen Snipping;
-- **Custom Quick Action Grid with Native Program Icons**: Add your own applications, websites, scripts, or terminal commands—automatically extracts native `.exe` icons by default while still supporting custom Emoji overrides; right-click to delete anytime;
-- **System Display Brightness Slider**: Smooth bidirectional sync with your hardware display, featuring a pill-badge base and a warm-yellow sun icon (`#F59E0B`) for night-time visibility;
-- **System Master Volume Slider & Mute Toggle**: Windows native `Segoe MDL2 Assets` vector icons with dynamic volume level states and accent blue styling.
-
 ---
 
 ## 🏆 7 Killer Productivity & Privacy Features
@@ -328,7 +306,7 @@ Windows' built-in clipboard history frequently suffers from sluggish popups, slo
 
 | Shortcut | Description |
 | :--- | :--- |
-| `Alt + V` | Globally toggle / dismiss CopyBox from anywhere |
+| `Win + V` | Globally toggle / dismiss CopyBox from anywhere (takes over the Windows clipboard history hotkey) |
 | `Hover Left/Right Screen Edge` | Automatically slide out the sidebar when collapsed (suppressed in fullscreen gaming DND mode) |
 | `1` ~ `9` or `Alt + 1~9` | Instantly paste items #1 through #9 |
 | `↑` / `↓` | Navigate smoothly through cards |
