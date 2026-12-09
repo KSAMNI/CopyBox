@@ -61,10 +61,10 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, ReleaseCapture, SendInput, SetCapture, SetFocus, TrackMouseEvent,
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, TME_LEAVE, TRACKMOUSEEVENT,
-    VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F2, VK_HOME,
-    VK_LBUTTON, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RBUTTON, VK_RETURN, VK_RIGHT,
-    VK_RWIN, VK_SHIFT, VK_TAB, VK_UP, VK_V,
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, TME_LEAVE,
+    TRACKMOUSEEVENT, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
+    VK_F2, VK_F24, VK_HOME, VK_LBUTTON, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RBUTTON,
+    VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB, VK_UP, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetAncestor,
@@ -252,32 +252,38 @@ static WIN_V_ENABLED: AtomicBool = AtomicBool::new(false);
 static WIN_V_GUARD: AtomicBool = AtomicBool::new(false);
 static WIN_DOWN: AtomicBool = AtomicBool::new(false);
 static WIN_DOWN_AT_MS: AtomicU64 = AtomicU64::new(0);
-static WIN_V_SWALLOW_WIN_UP: AtomicBool = AtomicBool::new(false);
-static WIN_V_SWALLOW_AT_MS: AtomicU64 = AtomicU64::new(0);
 static WIN_V_EPOCH: OnceLock<Instant> = OnceLock::new();
+/// Local-test hook: `COPYBOX_WINV_TEST=1` lets injected keystrokes drive the takeover so the
+/// real binary can be exercised end-to-end with `SendInput`.
+static WIN_V_ACCEPT_INJECTED: AtomicBool = AtomicBool::new(false);
 
 fn win_v_now_ms() -> u64 {
     WIN_V_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
-/// Injects a synthetic key-up so Windows never keeps a modifier stuck "down".
-/// Injected events are ignored by our own hook (`LLKHF_INJECTED`) and, unlike a physical
-/// Win key-up, a synthetic one does not open the Start menu.
-fn inject_key_up(vk: u16) {
-    let input = INPUT {
+/// Sends a synthetic tap (down + up) of an inert key.
+///
+/// Windows opens the Start menu when Win is pressed and released without any other key in
+/// between. Swallowing the physical Win key-up leaves the modifier stuck "down" (the v4.10.0
+/// bug) and re-injecting a Win key-up still counts as a bare Win tap (the v4.10.1 bug). Tapping
+/// an inert key while Win is held makes the shell see a Win chord instead of a Win tap, so the
+/// physical Win key-up can pass through untouched and the modifier state stays correct.
+fn inject_key_tap(vk: u16) {
+    let make = |flags: KEYBD_EVENT_FLAGS| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
                 wVk: VIRTUAL_KEY(vk),
                 wScan: 0,
-                dwFlags: KEYEVENTF_KEYUP,
+                dwFlags: flags,
                 time: 0,
                 dwExtraInfo: 0,
             },
         },
     };
+    let inputs = [make(KEYBD_EVENT_FLAGS(0)), make(KEYEVENTF_KEYUP)];
     unsafe {
-        let _ = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+        let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
     }
 }
 
@@ -317,46 +323,32 @@ unsafe extern "system" fn low_level_win_v_proc(
         let msg = wparam.0 as u32;
         let kb = *(lparam.0 as *const KBDLLHOOKSTRUCT);
         let vk = kb.vkCode as u16;
-        let injected = (kb.flags.0 & LLKHF_INJECTED.0) != 0;
+        let injected = (kb.flags.0 & LLKHF_INJECTED.0) != 0
+            && !WIN_V_ACCEPT_INJECTED.load(Ordering::Relaxed);
         let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
         let enabled = WIN_V_ENABLED.load(Ordering::Relaxed);
 
-        // Any keyboard activity refreshes the Win-held timestamp, so a Win state that was
-        // never cleared (hook removed by Windows, UAC secure desktop, ...) expires instead of
-        // turning every later `v` into a fake Win+V.
+        // Any keyboard activity refreshes the Win-held timestamp, so a Win state that was never
+        // cleared (hook removed by Windows, UAC secure desktop, ...) expires instead of turning
+        // every later `v` into a fake Win+V.
         if WIN_DOWN.load(Ordering::Relaxed) {
             WIN_DOWN_AT_MS.store(win_v_now_ms(), Ordering::Relaxed);
         }
 
         if vk == VK_LWIN.0 || vk == VK_RWIN.0 {
+            // NEVER swallow the Win key: the system has to see the release, otherwise the
+            // modifier stays stuck "down" and every later `v` looks like another Win+V.
             if is_down {
                 WIN_DOWN.store(true, Ordering::Relaxed);
             } else if is_up {
                 WIN_DOWN.store(false, Ordering::Relaxed);
-                if enabled && !injected {
-                    // Swallow only the Win key-up that belongs to the Win+V we just took over,
-                    // otherwise the Start menu pops up. A stale flag is ignored after 2s.
-                    let pending = WIN_V_SWALLOW_WIN_UP.swap(false, Ordering::Relaxed);
-                    let fresh = win_v_now_ms()
-                        .saturating_sub(WIN_V_SWALLOW_AT_MS.load(Ordering::Relaxed))
-                        < 2000;
-                    if pending && fresh {
-                        // CRITICAL: swallow the physical up, then inject a synthetic one.
-                        // Without the injected up Windows keeps the Win modifier stuck "down",
-                        // which makes every following `v` look like another Win+V.
-                        inject_key_up(vk);
-                        return LRESULT(1);
-                    }
-                }
             }
             return CallNextHookEx(None, code, wparam, lparam);
         }
 
         if vk == b'V' as u16 && enabled {
             if is_down {
-                // Hook-tracked physical state (the injected Win key-up above clears it too), so a
-                // stale OS key table can never turn plain `v` into a fake Win+V.
                 let win_down = WIN_DOWN.load(Ordering::Relaxed);
                 let win_fresh = win_v_now_ms()
                     .saturating_sub(WIN_DOWN_AT_MS.load(Ordering::Relaxed))
@@ -366,19 +358,11 @@ unsafe extern "system" fn low_level_win_v_proc(
                 let alt = ((GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0)
                     || ((kb.flags.0 & LLKHF_ALTDOWN.0) != 0);
                 let raw = WIN_V_HWND.load(Ordering::Relaxed);
-                if is_win_v_chord(
-                    vk,
-                    injected,
-                    win_down,
-                    win_fresh,
-                    ctrl,
-                    alt,
-                    shift,
-                    raw != 0,
-                ) {
+                if is_win_v_chord(vk, injected, win_down, win_fresh, ctrl, alt, shift, raw != 0) {
                     if !WIN_V_GUARD.swap(true, Ordering::Relaxed) {
-                        WIN_V_SWALLOW_WIN_UP.store(true, Ordering::Relaxed);
-                        WIN_V_SWALLOW_AT_MS.store(win_v_now_ms(), Ordering::Relaxed);
+                        // Break the shell's "bare Win tap" detection while Win is still held, so
+                        // the upcoming physical Win key-up does not open the Start menu.
+                        inject_key_tap(VK_F24.0);
                         let _ = PostMessageW(
                             HWND(raw as *mut _),
                             WM_APP_WIN_V,
@@ -386,7 +370,7 @@ unsafe extern "system" fn low_level_win_v_proc(
                             LPARAM(0),
                         );
                     }
-                    // Swallow auto-repeat too, otherwise the shell eventually sees Win+V.
+                    // Swallow the V key (and its auto-repeat) so nothing is typed.
                     return LRESULT(1);
                 }
             } else if is_up {
@@ -2420,6 +2404,12 @@ impl WindowHost {
         if self.win_v_hook.is_some() {
             return;
         }
+        WIN_V_ACCEPT_INJECTED.store(
+            std::env::var("COPYBOX_WINV_TEST")
+                .map(|v| v == "1")
+                .unwrap_or(false),
+            Ordering::SeqCst,
+        );
         WIN_V_HWND.store(self.hwnd.0 as isize, Ordering::SeqCst);
         unsafe {
             let hmod: windows::Win32::Foundation::HINSTANCE = GetModuleHandleW(None)
@@ -2438,10 +2428,8 @@ impl WindowHost {
         WIN_V_HWND.store(0, Ordering::SeqCst);
         WIN_V_ENABLED.store(false, Ordering::SeqCst);
         WIN_V_GUARD.store(false, Ordering::SeqCst);
-        WIN_V_SWALLOW_WIN_UP.store(false, Ordering::SeqCst);
         WIN_DOWN.store(false, Ordering::SeqCst);
         WIN_DOWN_AT_MS.store(0, Ordering::SeqCst);
-        WIN_V_SWALLOW_AT_MS.store(0, Ordering::SeqCst);
         if let Some(hh) = self.win_v_hook.take() {
             unsafe {
                 let _ = UnhookWindowsHookEx(hh);
