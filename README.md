@@ -1,6 +1,6 @@
 <div align="center">
 
-# CopyBox 📦 v4.9.0
+# CopyBox 📦 v4.10.0
 
 **纯 Rust 原生打造的 Windows 10 / 11 极简效率抽屉、跟随鼠标浮窗 & 100% 本地离线隐私剪贴板管理器。**  
 *A blazingly fast, zero-dependency, 100% offline clipboard manager & productivity drawer for Windows 10/11 rewritten in pure Rust + Win32 / Direct2D 1.1 / DirectWrite.*
@@ -8,17 +8,34 @@
 [![Rust](https://img.shields.io/badge/Rust-Native%20Win32%20%2F%20Direct2D-DEA584?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Zero Dependencies](https://img.shields.io/badge/Single--File-3.22%20MB%20%7C%20Zero%20Runtime-10B981)](#)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D4?logo=windows&logoColor=white)](https://microsoft.com/windows)
-[![Release](https://img.shields.io/badge/Release-v4.9.0-success?logo=github&logoColor=white)](https://github.com/1Than499/CopyBox/releases)
+[![Release](https://img.shields.io/badge/Release-v4.10.0-success?logo=github&logoColor=white)](https://github.com/KSAMNI/CopyBox/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Offline First](https://img.shields.io/badge/Privacy-100%25%20Offline-success.svg)](#)
 
-[ **🔥 v4.9.0 旗舰进化** ](#-v490-旗舰大版本更新说明-whats-new-in-v490) | [ **🇨🇳 简体中文** ](#-简体中文) | [ **🇺🇸 English** ](#-english)
+[ **🔥 v4.10.0 更新说明** ](#-v4100-更新说明-whats-new-in-v4100) | [ **🇨🇳 简体中文** ](#-简体中文) | [ **🇺🇸 English** ](#-english)
 
 </div>
 
 ---
 
-## 🔥 v4.9.0 旗舰大版本更新说明 (What's New in v4.9.0)
+## 🔥 v4.10.0 更新说明 (What's New in v4.10.0)
+
+**CopyBox v4.10.0** 聚焦「像系统剪贴板一样随手可用」：直接接管 Windows 的 `Win + V`，同时把界面收敛为纯粹的剪贴板中心。
+
+1. **⌨️ 接管 `Win + V`，彻底替代 Windows 11 自带剪贴板面板**：
+   - 以常驻 `WH_KEYBOARD_LL` 低层键盘钩子抢先吞掉系统保留的 `Win + V`（并连带吞掉随后的 Win 抬起，开始菜单不会弹出、长按自动重复也不会漏键给 shell），直接呼出 / 收起 CopyBox；
+   - 全局主热键默认值改为 **`Win + V`**，设置页仍可一键切换 `Ctrl+Shift+V` / `Alt+Q` 或录制任意自定义组合键；改成其它键后 `Win + V` 自动交还系统；
+   - 录制快捷键时同样拦截 `Win + V` 并送入录制器，不会再闪出系统面板。
+2. **🧹 移除「快捷看板」整页，回归纯粹剪贴板**：
+   - 去掉媒体播放控制、系统磁贴（WLAN / 蓝牙 / 设置 / 截图）、自定义动作网格与亮度 / 音量滑块，以及仅服务于看板的 4 个全局热键；顶部只保留 `[ 📋 剪贴板 ]`，`Ctrl + Tab` 在「剪贴板 ↔ 设置」间切换，净删约 1.4k 行；
+   - 新增 GitHub Actions 流水线（`cargo check --all-targets` + 测试编译 + release 构建 + 产物上传），每次推送自动验证可编译性。
+
+> 升级提示：`settings.json` 里旧的 `CustomActions` 字段会被自动忽略，历史记录 / 置顶 / 标签 / 截图全部保留。
+
+**English**: v4.10.0 takes over the system-reserved `Win + V` with an always-on low-level keyboard hook (swallowing the trailing Win key-up so the Start menu never opens) and makes it the default summon hotkey, while the Quick Actions dashboard (media controls, system tiles, custom actions, brightness/volume sliders) is removed entirely — CopyBox is now a focused clipboard center.
+
+
+## 🔥 v4.9.0 旗舰大版本更新说明（历史版本 / Previous Release）
 
 **CopyBox v4.9.0** 是纯 Rust 原生引擎发布以来的重磅旗舰大版本，全面拓展“随叫随到、零误触、自由缩放、在线编辑、自由调序”的桌面剪贴板交互范式：
 
@@ -68,8 +85,8 @@
 ### 📥 绿色便携免安装版下载 (零依赖，双击即用)
 无需安装 `.NET Runtime`、Git 或任何第三方运行库，解压即用，数据默认随程序根目录便携存储，不写系统注册表：
 
-[![Download Portable Zip](https://img.shields.io/badge/下载便携压缩包-CopyBox--v4.9.0--Portable.zip-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/1Than499/CopyBox/releases/download/v4.9.0/CopyBox-v4.9.0-Windows-x64-Portable.zip)  
-[![Direct EXE](https://img.shields.io/badge/直接下载单文件-CopyBox.exe%20(v4.9.0%20·%203.22MB)-10B981?style=for-the-badge&logo=rust&logoColor=white)](https://github.com/1Than499/CopyBox/releases/download/v4.9.0/CopyBox.exe)
+[![Download Portable Zip](https://img.shields.io/badge/下载便携压缩包-CopyBox--v4.10.0--Portable.zip-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/KSAMNI/CopyBox/releases/download/v4.10.0/CopyBox-v4.10.0-Windows-x64-Portable.zip)  
+[![Direct EXE](https://img.shields.io/badge/直接下载单文件-CopyBox.exe%20(v4.10.0)-10B981?style=for-the-badge&logo=rust&logoColor=white)](https://github.com/KSAMNI/CopyBox/releases/download/v4.10.0/CopyBox.exe)
 
 *(历史版本可通过顶部 **Branches** 切换查看对应分支，或查阅右侧 [📦 GitHub Releases 发行版列表](https://github.com/1Than499/CopyBox/releases))*
 
@@ -79,7 +96,7 @@
 
 # 🇨🇳 简体中文
 
-## 🌟 为什么选择 CopyBox 4.9.0？
+## 🌟 为什么选择 CopyBox 4.10.0？
 
 在日常使用 Windows 时，自带的剪贴板历史经常呼出迟缓、图片加载卡顿、缺少快速搜索和常用内容置顶功能；而市面上大多数第三方剪贴板工具不仅体积臃肿（基于 Electron 动辄占用几百兆内存），甚至强制捆绑云端同步，让密码、API Token、私信记录等极度敏感的数据面临泄露风险。
 
