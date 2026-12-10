@@ -70,8 +70,8 @@ impl Default for AppSettings {
             hotkey_modifiers: "Ctrl+Alt".to_string(),
             hotkey_key: "V".to_string(),
             hotkey_bindings: BTreeMap::new(),
-            window_mode: "Sidebar".to_string(),
-            cursor_panel_style: "Compact".to_string(),
+            window_mode: Self::FIXED_WINDOW_MODE.to_string(),
+            cursor_panel_style: Self::FIXED_CURSOR_PANEL_STYLE.to_string(),
             cursor_anchor: "NearCursor".to_string(),
             prefer_text_caret: true,
             auto_focus_search_on_open: false,
@@ -87,7 +87,7 @@ impl Default for AppSettings {
             show_tray_icon: true,
             double_click_action: "CopyOnly".to_string(),
             hide_on_deactivate: false,
-            theme_mode: "Dark".to_string(),
+            theme_mode: Self::SYSTEM_THEME_MODE.to_string(),
             custom_background_image_path: String::new(),
             background_overlay_opacity: 0.75,
             window_opacity: 0.92,
@@ -117,28 +117,67 @@ impl Default for AppSettings {
 }
 
 impl AppSettings {
+    /// Retired layout knobs — the panel always follows the cursor.
+    pub const FIXED_WINDOW_MODE: &'static str = "Cursor";
+    /// Retired layout knobs — the panel is always the compact card list.
+    pub const FIXED_CURSOR_PANEL_STYLE: &'static str = "Compact";
+    /// Theme presets are retired; palettes follow the Windows light/dark setting.
+    pub const SYSTEM_THEME_MODE: &'static str = "System";
+
+    /// Rewrites retired settings loaded from older `settings.json` / backup files
+    /// (sidebar & centered docking, wide panel, Aurora/Sunset/Ocean presets, custom wallpapers)
+    /// so they can never reactivate a removed feature.
+    ///
+    /// Returns `true` when anything was rewritten, letting callers persist the normalized file.
+    /// Unrelated preferences (`ShowTrayIcon`, clipboard history, hotkeys, ...) are left untouched.
+    pub fn normalize_retired_settings(&mut self) -> bool {
+        let mut changed = false;
+        if !self.window_mode.eq_ignore_ascii_case(Self::FIXED_WINDOW_MODE) {
+            self.window_mode = Self::FIXED_WINDOW_MODE.to_string();
+            changed = true;
+        }
+        if !self.cursor_panel_style.eq_ignore_ascii_case(Self::FIXED_CURSOR_PANEL_STYLE) {
+            self.cursor_panel_style = Self::FIXED_CURSOR_PANEL_STYLE.to_string();
+            changed = true;
+        }
+        if !self.theme_mode.eq_ignore_ascii_case(Self::SYSTEM_THEME_MODE) {
+            self.theme_mode = Self::SYSTEM_THEME_MODE.to_string();
+            changed = true;
+        }
+        if !self.custom_background_image_path.trim().is_empty() {
+            // Custom wallpapers belonged to the retired theme presets.
+            self.custom_background_image_path = String::new();
+            changed = true;
+        }
+        changed
+    }
+
+    // --- Layout compatibility shims -------------------------------------------
+    // Kept so the host keeps compiling while the UI finishes dropping the retired
+    // sidebar / centered / wide layouts; the values are intentionally constant.
+
     pub fn is_sidebar_mode(&self) -> bool {
-        self.window_mode.eq_ignore_ascii_case("Sidebar")
+        false
     }
 
     pub fn is_centered_mode(&self) -> bool {
-        self.window_mode.eq_ignore_ascii_case("Centered")
+        false
     }
 
     pub fn is_cursor_mode(&self) -> bool {
-        self.window_mode.eq_ignore_ascii_case("Cursor")
+        true
     }
 
     pub fn cursor_uses_wide(&self) -> bool {
-        self.cursor_panel_style.eq_ignore_ascii_case("Wide")
+        false
     }
 
     pub fn uses_compact_layout(&self) -> bool {
-        self.is_sidebar_mode() || (self.is_cursor_mode() && !self.cursor_uses_wide())
+        true
     }
 
     pub fn uses_wide_layout(&self) -> bool {
-        !self.uses_compact_layout()
+        false
     }
 
     pub fn reset_window_sizes(&mut self) {
@@ -305,5 +344,79 @@ mod tests {
         assert!(json.contains("\"ShowTrayIcon\":false"));
         let back: AppSettings = serde_json::from_str(&json).expect("deserialize");
         assert!(!back.show_tray_icon);
+    }
+
+    #[test]
+    fn test_retired_layout_and_theme_defaults_are_fixed() {
+        let s = AppSettings::default();
+        assert_eq!(s.window_mode, AppSettings::FIXED_WINDOW_MODE);
+        assert_eq!(s.cursor_panel_style, AppSettings::FIXED_CURSOR_PANEL_STYLE);
+        assert_eq!(s.theme_mode, AppSettings::SYSTEM_THEME_MODE);
+        assert!(s.custom_background_image_path.is_empty());
+        // Compatibility helpers are constant regardless of the raw fields.
+        assert!(s.is_cursor_mode());
+        assert!(!s.is_sidebar_mode());
+        assert!(!s.is_centered_mode());
+        assert!(!s.cursor_uses_wide());
+        assert!(s.uses_compact_layout());
+        assert!(!s.uses_wide_layout());
+    }
+
+    #[test]
+    fn test_legacy_layout_theme_and_wallpaper_are_normalized() {
+        // A settings.json written by an older build that still had sidebar docking,
+        // wide panels, Aurora theme presets and custom wallpapers.
+        let legacy_json = r#"{
+            "WindowMode": "Sidebar",
+            "CursorPanelStyle": "Wide",
+            "ThemeMode": "Aurora",
+            "CustomBackgroundImagePath": "C:\\old\\wallpaper.png",
+            "ShowTrayIcon": false,
+            "SidebarWidthDip": 480,
+            "CursorWideWidthDip": 1040,
+            "MaxHistoryCount": 500,
+            "Language": "zh-CN"
+        }"#;
+        let mut s: AppSettings = serde_json::from_str(legacy_json).expect("legacy json");
+        assert!(s.normalize_retired_settings());
+
+        assert_eq!(s.window_mode, "Cursor");
+        assert_eq!(s.cursor_panel_style, "Compact");
+        assert_eq!(s.theme_mode, "System");
+        assert!(s.custom_background_image_path.is_empty());
+        // Unrelated preferences survive untouched.
+        assert!(!s.show_tray_icon);
+        assert_eq!(s.max_history_count, 500);
+        assert_eq!(s.language, "zh-CN");
+        assert!(s.is_cursor_mode());
+        assert!(s.uses_compact_layout());
+        assert!(!s.uses_wide_layout());
+
+        // Normalization is idempotent and reports no further changes.
+        assert!(!s.normalize_retired_settings());
+    }
+
+    #[test]
+    fn test_normalization_keeps_tray_icon_and_clipboard_prefs_roundtrip() {
+        let legacy_json = r#"{
+            "WindowMode": "Centered",
+            "ThemeMode": "Ocean",
+            "ShowTrayIcon": true,
+            "CloseAction": "MinimizeToTray",
+            "DeduplicateOnCopy": false,
+            "AutoMaskSensitiveData": false
+        }"#;
+        let mut s: AppSettings = serde_json::from_str(legacy_json).expect("legacy json");
+        s.normalize_retired_settings();
+        let json = serde_json::to_string(&s).expect("serialize");
+        assert!(json.contains("\"ShowTrayIcon\":true"));
+        let back: AppSettings = serde_json::from_str(&json).expect("deserialize");
+        assert!(back.show_tray_icon);
+        assert_eq!(back.close_action, "MinimizeToTray");
+        assert!(!back.deduplicate_on_copy);
+        assert!(!back.auto_mask_sensitive_data);
+        assert_eq!(back.window_mode, "Cursor");
+        assert_eq!(back.cursor_panel_style, "Compact");
+        assert_eq!(back.theme_mode, "System");
     }
 }

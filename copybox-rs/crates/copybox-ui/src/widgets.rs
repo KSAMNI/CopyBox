@@ -6,7 +6,7 @@ use copybox_core::card_meta::{
 use copybox_core::i18n::{tr, tr_fmt1};
 use copybox_core::models::ClipboardItem;
 use copybox_core::sensitive::inspect_and_mask;
-use copybox_core::theme::{compute_alphas, get_spec, normalize_window_opacity, PaletteSpec, Rgb, Rgba};
+use copybox_core::theme::{compute_alphas, get_spec, normalize_window_opacity, system_theme_mode, PaletteSpec, Rgb, Rgba};
 
 use crate::gfx::{Canvas, FontRole, RectF, TextAlign};
 use crate::icons::{draw_icon, IconKind};
@@ -70,7 +70,7 @@ fn lerp_rgb(a: Rgb, b: Rgb, t: f32) -> Rgb {
 impl ThemeRuntime {
     pub fn from_state(st: &AppState) -> Self {
         let s = &st.settings_mgr.settings;
-        let spec = get_spec(&s.theme_mode);
+        let spec = get_spec(system_theme_mode(!copybox_win::sys_ctrl::system_uses_light_theme()));
         let op = normalize_window_opacity(s.window_opacity);
         let alphas = compute_alphas(&s.backdrop_material, op);
         let border_a = if spec.is_light {
@@ -136,55 +136,14 @@ pub fn format_relative_time(lang: &str, item: &ClipboardItem) -> String {
 
 pub fn draw_window_chrome(
     c: &mut Canvas<'_>,
-    st: &AppState,
+    _st: &AppState,
     th: &ThemeRuntime,
     bounds: RectF,
     radius: f32,
 ) {
-    let s = &st.settings_mgr.settings;
-    let is_custom = s.theme_mode.eq_ignore_ascii_case("Custom")
-        && !s.custom_background_image_path.trim().is_empty();
-    let op = normalize_window_opacity(s.window_opacity);
-
-    // Always clear to true alpha=0 transparency so BOTH Sidebar and Centered per-pixel
-    // UpdateLayeredWindow(ULW_ALPHA) surfaces (as well as Win11 Mica/Acrylic) render
-    // background translucency completely independently of 100% opaque foreground text & icons!
+    // A single Windows 11-style surface; retired themes and wallpaper never affect it.
     c.clear(Rgba::new(0, 0, 0, 0));
-
-    if is_custom {
-        let drew_img = if radius > 0.5 {
-            c.draw_image_cover_rounded_alpha(
-                &s.custom_background_image_path,
-                bounds,
-                radius,
-                1280,
-                op as f32,
-            )
-        } else {
-            c.push_clip(bounds);
-            let ok =
-                c.draw_image_cover_alpha(&s.custom_background_image_path, bounds, 1280, op as f32);
-            c.pop_clip();
-            ok
-        };
-        if !drew_img {
-            if radius > 0.5 {
-                c.fill_rounded(bounds, radius, th.canvas_bg);
-            } else {
-                c.fill_rect(bounds, th.canvas_bg);
-            }
-        }
-        let ov_a = (s.background_overlay_opacity.clamp(0.15, 0.92) * op.powf(1.5) * 255.0)
-            .round()
-            .clamp(0.0, 255.0) as u8;
-        if ov_a > 0 {
-            if radius > 0.5 {
-                c.fill_rounded(bounds, radius, Rgba::new(0x10, 0x10, 0x14, ov_a));
-            } else {
-                c.fill_rect(bounds, Rgba::new(0x10, 0x10, 0x14, ov_a));
-            }
-        }
-    } else if radius > 0.5 {
+    if radius > 0.5 {
         c.fill_rounded(bounds, radius, th.canvas_bg);
     } else {
         c.fill_rect(bounds, th.canvas_bg);

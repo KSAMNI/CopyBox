@@ -76,6 +76,8 @@ impl SettingsManager {
     fn settings_sanitize_write(&self, target: &Path) -> std::io::Result<()> {
         let mut copy = self.settings.clone();
         copy.window_opacity = normalize_window_opacity(copy.window_opacity);
+        // Never persist retired layouts (sidebar/centered/wide) or theme presets.
+        copy.normalize_retired_settings();
         let json = serde_json::to_string_pretty(&copy)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
 
@@ -158,6 +160,8 @@ fn load_settings_from_root(app_root: &Path) -> AppSettings {
             if let Ok(mut settings) = serde_json::from_str::<AppSettings>(json) {
                 settings.window_opacity = normalize_window_opacity(settings.window_opacity);
                 settings.portable_mode = true;
+                // Retired layouts/theme presets/custom wallpapers must never come back on load.
+                let retired_settings_changed = settings.normalize_retired_settings();
 
                 let default_root = get_default_storage_path_for(app_root);
                 let default_root_str = default_root.to_string_lossy().into_owned();
@@ -192,18 +196,6 @@ fn load_settings_from_root(app_root: &Path) -> AppSettings {
                         try_migrate_directory_contents(Path::new(&original_dir), &default_root);
                     }
                     settings.storage_directory = default_root_str.clone();
-
-                    if !settings.custom_background_image_path.trim().is_empty()
-                        && !Path::new(&settings.custom_background_image_path).exists()
-                    {
-                        if let Some(fname) = Path::new(&settings.custom_background_image_path).file_name() {
-                            let candidate = default_root.join("Wallpapers").join(fname);
-                            if candidate.exists() {
-                                settings.custom_background_image_path =
-                                    candidate.to_string_lossy().into_owned();
-                            }
-                        }
-                    }
                 } else if settings.storage_directory.trim().is_empty() {
                     settings.follow_app_directory = true;
                     settings.storage_directory = default_root_str;
@@ -211,7 +203,11 @@ fn load_settings_from_root(app_root: &Path) -> AppSettings {
 
                 let path_updated = normalize_path_str(&original_dir)
                     != normalize_path_str(&settings.storage_directory);
-                if loaded_from_legacy || !has_follow_prop || path_updated {
+                if loaded_from_legacy
+                    || !has_follow_prop
+                    || path_updated
+                    || retired_settings_changed
+                {
                     if let Ok(out) = serde_json::to_string_pretty(&settings) {
                         let _ = fs::write(&local_config, out);
                     }
@@ -273,5 +269,95 @@ pub fn try_migrate_directory_contents(old_path: &Path, new_path: &Path) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "copybox_settings_test_{tag}_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = fs::create_dir_all(&dir);
+        dir
+    }
+
+    const LEGACY_SETTINGS: &str = r#"{
+  "WindowMode": "Sidebar",
+  "CursorPanelStyle": "Wide",
+  "ThemeMode": "Sunset",
+  "CustomBackgroundImagePath": "C:\\old\\wallpaper.png",
+  "ShowTrayIcon": true,
+  "CloseAction": "MinimizeToTray",
+  "FollowAppDirectory": true,
+  "Language": "zh-CN",
+  "MaxHistoryCount": 750,
+  "DeduplicateOnCopy": false
+}"#;
+
+    #[test]
+    fn test_legacy_settings_migrate_to_fixed_layout_and_system_theme() {
+        let dir = temp_dir("migrate");
+        fs::write(dir.join("settings.json"), LEGACY_SETTINGS).unwrap();
+
+        let mgr = SettingsManager::load_with_root(dir.clone());
+        let s = &mgr.settings;
+        // Retired sidebar/wide/theme-preset/wallpaper settings are forced to the fixed UX.
+        assert_eq!(s.window_mode, "Cursor");
+        assert_eq!(s.cursor_panel_style, "Compact");
+        assert_eq!(s.theme_mode, "System");
+        assert!(s.custom_background_image_path.is_empty());
+        assert!(s.is_cursor_mode());
+        assert!(s.uses_compact_layout());
+        assert!(!s.uses_wide_layout());
+        // Unrelated preferences survive the migration untouched.
+        assert!(s.show_tray_icon);
+        assert_eq!(s.close_action, "MinimizeToTray");
+        assert_eq!(s.language, "zh-CN");
+        assert_eq!(s.max_history_count, 750);
+        assert!(!s.deduplicate_on_copy);
+
+        // Load rewrites the file so the retired values can never reactivate.
+        let written = fs::read_to_string(dir.join("settings.json")).unwrap();
+        assert!(written.contains("\"WindowMode\": \"Cursor\""), "{written}");
+        assert!(written.contains("\"CursorPanelStyle\": \"Compact\""), "{written}");
+        assert!(written.contains("\"ThemeMode\": \"System\""), "{written}");
+        assert!(!written.contains("Sunset") && !written.contains("wallpaper.png"), "{written}");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_save_persists_fixed_settings_across_reload() {
+        let dir = temp_dir("persist");
+        fs::write(dir.join("settings.json"), LEGACY_SETTINGS).unwrap();
+        let mut mgr = SettingsManager::load_with_root(dir.clone());
+
+        // Even if a caller pokes retired values back in memory, save() never persists them.
+        mgr.settings.window_mode = "Sidebar".to_string();
+        mgr.settings.cursor_panel_style = "Wide".to_string();
+        mgr.settings.theme_mode = "Aurora".to_string();
+        mgr.settings.custom_background_image_path = "C:\\old\\wallpaper.png".to_string();
+        mgr.settings.show_tray_icon = false;
+        mgr.save().unwrap();
+
+        let reloaded = SettingsManager::load_with_root(dir.clone());
+        let s = &reloaded.settings;
+        assert_eq!(s.window_mode, "Cursor");
+        assert_eq!(s.cursor_panel_style, "Compact");
+        assert_eq!(s.theme_mode, "System");
+        assert!(s.custom_background_image_path.is_empty());
+        assert!(!s.show_tray_icon);
+        assert_eq!(s.max_history_count, 750);
+        assert_eq!(s.language, "zh-CN");
+
+        let written = fs::read_to_string(dir.join("settings.json")).unwrap();
+        assert!(written.contains("\"ShowTrayIcon\": false"), "{written}");
+        assert!(!written.contains("Aurora"), "{written}");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

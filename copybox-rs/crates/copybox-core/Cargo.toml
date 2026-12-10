@@ -12,5 +12,3 @@ hex.workspace = true
 chrono.workspace = true
 uuid.workspace = true
 regex.workspace = true
-aes-gcm.workspace = true
-rand.workspace = true

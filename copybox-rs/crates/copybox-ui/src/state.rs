@@ -6,9 +6,7 @@ use std::time::Instant;
 use copybox_core::card_meta::{inspect_file_paths, FileCardMeta};
 use copybox_core::database::DatabaseService;
 use copybox_core::hotkeys::HotkeyAction;
-use copybox_core::lan_sync::LanSyncServer;
 use copybox_core::models::{ClipboardItem, CustomTagItem, DbStats};
-use copybox_core::qrcode::QrMatrix;
 use copybox_core::settings::SettingsManager;
 use copybox_win::clipboard::ClipboardGuard;
 use windows::Win32::Foundation::HWND;
@@ -27,11 +25,8 @@ pub enum SidebarView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveOverlay {
     None,
-    LanSync,
     AddTag,
     EditCard,
-    CenteredSettings,
-    CenteredHotkeys,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,8 +50,6 @@ pub enum UiAction {
     OpenSettings,
     CloseSettings,
     TogglePinWindow,
-    ToggleLanOverlay,
-    QuickToggleTheme,
     MinimizeWindow,
     CloseWindow,
     DragWindowHeader,
@@ -104,9 +97,6 @@ pub enum UiAction {
     CardDelete(i64),
 
     // Settings Controls
-    SetWindowMode(&'static str),
-    SetCursorPanelStyle(&'static str),
-    ToggleCursorPanelStyle,
     SetCursorAnchor(&'static str),
     TogglePreferTextCaret,
     ToggleAutoFocusSearch,
@@ -120,15 +110,9 @@ pub enum UiAction {
     ClearHotkey(HotkeyAction),
     ResetAllHotkeys,
     SetLanguage(&'static str),
-    SetDockEdge(&'static str),
     SetMonitorStrategy(&'static str),
-    SliderSidebarHeight,
-    SetSidebarHeight(i32),
-    SetSidebarVerticalAlign(&'static str),
     ToggleHoverPreview,
     ToggleStartWithWindows,
-    SetTheme(&'static str),
-    BrowseWallpaper,
     SliderOpacity,
     SliderFontSize,
     SetFontSizePercent(i32),
@@ -154,9 +138,6 @@ pub enum UiAction {
     ExitApp,
 
     // Overlays
-    LanCopyUrl,
-    LanHideOverlay,
-    LanStopService,
     OverlayCancel,
     AddTagSave,
     EditCardFormatJson,
@@ -263,10 +244,6 @@ pub struct AppState {
     pub memory_text: String,
     pub toast: Option<(String, Instant)>,
 
-    // LAN Quick Drop
-    pub lan_server: Option<LanSyncServer>,
-    pub lan_qr: Option<QrMatrix>,
-    pub lan_status: String,
 
     // OCR backfill
     pub ocr_backfill_progress: Option<(usize, usize)>,
@@ -279,7 +256,6 @@ pub struct AppState {
     pub card_rects: Vec<(usize, RectF)>,
     pub list_viewport: RectF,
     pub is_elevated: bool,
-    pub wide_cols: usize,
     pub resize_badge: Option<(i32, i32, Option<usize>, Instant)>,
     pub caret_anchor_dip: (f32, f32),
     pub hit_zones: Vec<HitZone>,
@@ -346,9 +322,6 @@ impl AppState {
             slider_track_rect: RectF::default(),
             memory_text: copybox_win::memory::get_formatted_memory_usage(),
             toast: None,
-            lan_server: None,
-            lan_qr: None,
-            lan_status: String::new(),
             ocr_backfill_progress: None,
             ocr_backfill_cancel: Arc::new(AtomicBool::new(false)),
             target_hwnd: HWND::default(),
@@ -357,7 +330,6 @@ impl AppState {
             card_rects: Vec::with_capacity(32),
             list_viewport: RectF::default(),
             is_elevated: copybox_win::sys_ctrl::is_current_process_elevated(),
-            wide_cols: 2,
             resize_badge: None,
             caret_anchor_dip: (24.0, 110.0),
             hit_zones: Vec::with_capacity(128),

@@ -1,5 +1,4 @@
 use std::ffi::c_void;
-use std::net::UdpSocket;
 use std::path::Path;
 
 use windows::core::{w, PCWSTR};
@@ -11,8 +10,8 @@ use windows::Win32::Security::{
     TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
 };
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
-    KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegGetValueW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_DWORD,
 };
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
@@ -115,21 +114,23 @@ pub fn reveal_file_in_explorer(path: &str) -> bool {
     }
 }
 
-/// Fast, zero-packet-sent physical LAN IPv4 discovery (automatically picks active gateway NIC, skips WSL/Hyper-V).
-pub fn get_best_lan_ip() -> String {
-    for probe in &["192.168.1.1:80", "10.0.0.1:80", "8.8.8.8:80"] {
-        if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
-            if sock.connect(probe).is_ok() {
-                if let Ok(addr) = sock.local_addr() {
-                    let ip = addr.ip().to_string();
-                    if !ip.starts_with("127.") && !ip.starts_with("169.254.") {
-                        return ip;
-                    }
-                }
-            }
-        }
+/// Windows app color preference. Missing/unreadable preferences fall back to light.
+/// This is read-only and is shared by painting and the native window backdrop.
+pub fn system_uses_light_theme() -> bool {
+    let mut value = 1u32;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    unsafe {
+        let result = RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+            w!("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut value as *mut u32).cast()),
+            Some(&mut size),
+        );
+        result.is_err() || value != 0
     }
-    "127.0.0.1".to_string()
 }
 
 const SECURITY_MANDATORY_MEDIUM_RID: u32 = 0x2000;

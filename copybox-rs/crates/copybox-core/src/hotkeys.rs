@@ -15,11 +15,9 @@ pub enum HotkeyAction {
     ExternalBatch,
     PasteNextQueue,
     PastePlainLatest,
-    ToggleWindowMode,
     ToggleDnd,
     TogglePause,
     OpenScratchpad,
-    OpenLanSync,
     OpenSettings,
     PinLatestImage,
     OcrLatestImage,
@@ -40,7 +38,6 @@ pub enum HotkeyAction {
     InAppOcr,
     InAppToggleScratchpad,
     InAppTogglePinWindow,
-    InAppQuickTheme,
     InAppSwitchTab,
     InAppOpenSettings,
 }
@@ -51,11 +48,9 @@ impl HotkeyAction {
         HotkeyAction::ExternalBatch,
         HotkeyAction::PasteNextQueue,
         HotkeyAction::PastePlainLatest,
-        HotkeyAction::ToggleWindowMode,
         HotkeyAction::ToggleDnd,
         HotkeyAction::TogglePause,
         HotkeyAction::OpenScratchpad,
-        HotkeyAction::OpenLanSync,
         HotkeyAction::OpenSettings,
         HotkeyAction::PinLatestImage,
         HotkeyAction::OcrLatestImage,
@@ -77,7 +72,6 @@ impl HotkeyAction {
         HotkeyAction::InAppOcr,
         HotkeyAction::InAppToggleScratchpad,
         HotkeyAction::InAppTogglePinWindow,
-        HotkeyAction::InAppQuickTheme,
         HotkeyAction::InAppSwitchTab,
         HotkeyAction::InAppOpenSettings,
     ];
@@ -88,11 +82,9 @@ impl HotkeyAction {
             Self::ExternalBatch => "external_batch",
             Self::PasteNextQueue => "paste_next_queue",
             Self::PastePlainLatest => "paste_plain_latest",
-            Self::ToggleWindowMode => "toggle_window_mode",
             Self::ToggleDnd => "toggle_dnd",
             Self::TogglePause => "toggle_pause",
             Self::OpenScratchpad => "open_scratchpad",
-            Self::OpenLanSync => "open_lan_sync",
             Self::OpenSettings => "open_settings",
             Self::PinLatestImage => "pin_latest_image",
             Self::OcrLatestImage => "ocr_latest_image",
@@ -111,7 +103,6 @@ impl HotkeyAction {
             Self::InAppOcr => "in_app_ocr",
             Self::InAppToggleScratchpad => "in_app_toggle_scratchpad",
             Self::InAppTogglePinWindow => "in_app_toggle_pin_window",
-            Self::InAppQuickTheme => "in_app_quick_theme",
             Self::InAppSwitchTab => "in_app_switch_tab",
             Self::InAppOpenSettings => "in_app_open_settings",
         }
@@ -123,11 +114,9 @@ impl HotkeyAction {
             | Self::ExternalBatch
             | Self::PasteNextQueue
             | Self::PastePlainLatest
-            | Self::ToggleWindowMode
             | Self::ToggleDnd
             | Self::TogglePause
             | Self::OpenScratchpad
-            | Self::OpenLanSync
             | Self::OpenSettings
             | Self::PinLatestImage
             | Self::OcrLatestImage => HotkeyScope::Global,
@@ -141,11 +130,9 @@ impl HotkeyAction {
             Self::ExternalBatch => "Ctrl+Alt+C",
             Self::PasteNextQueue => "",
             Self::PastePlainLatest => "",
-            Self::ToggleWindowMode => "",
             Self::ToggleDnd => "",
             Self::TogglePause => "",
             Self::OpenScratchpad => "",
-            Self::OpenLanSync => "",
             Self::OpenSettings => "",
             Self::PinLatestImage => "",
             Self::OcrLatestImage => "",
@@ -164,7 +151,6 @@ impl HotkeyAction {
             Self::InAppOcr => "O",
             Self::InAppToggleScratchpad => "Ctrl+N",
             Self::InAppTogglePinWindow => "Ctrl+P",
-            Self::InAppQuickTheme => "Ctrl+T",
             Self::InAppSwitchTab => "Ctrl+Tab",
             Self::InAppOpenSettings => "Ctrl+,",
         }
@@ -176,11 +162,9 @@ impl HotkeyAction {
             Self::ExternalBatch => "HkExternalBatch",
             Self::PasteNextQueue => "HkPasteNextQueue",
             Self::PastePlainLatest => "HkPastePlainLatest",
-            Self::ToggleWindowMode => "HkToggleWindowMode",
             Self::ToggleDnd => "HkToggleDnd",
             Self::TogglePause => "HkTogglePause",
             Self::OpenScratchpad => "HkOpenScratchpad",
-            Self::OpenLanSync => "HkOpenLanSync",
             Self::OpenSettings => "HkOpenSettings",
             Self::PinLatestImage => "HkPinLatestImage",
             Self::OcrLatestImage => "HkOcrLatestImage",
@@ -199,7 +183,6 @@ impl HotkeyAction {
             Self::InAppOcr => "HkInAppOcr",
             Self::InAppToggleScratchpad => "HkInAppToggleScratchpad",
             Self::InAppTogglePinWindow => "HkInAppTogglePinWindow",
-            Self::InAppQuickTheme => "HkInAppQuickTheme",
             Self::InAppSwitchTab => "HkInAppSwitchTab",
             Self::InAppOpenSettings => "HkInAppOpenSettings",
         }
@@ -653,5 +636,48 @@ mod tests {
             "Ctrl+Alt+C"
         );
         assert_eq!(effective_binding(&s, HotkeyAction::InAppPin), "P");
+    }
+
+    #[test]
+    fn retired_actions_are_gone_and_lists_stay_consistent() {
+        // Window mode toggling, LAN transfer and quick theme were removed from the product.
+        let retired_ids = [
+            "toggle_window_mode",
+            "open_lan_sync",
+            "in_app_quick_theme",
+        ];
+        let all: Vec<HotkeyAction> = HotkeyAction::ALL_GLOBAL
+            .iter()
+            .chain(HotkeyAction::ALL_IN_APP.iter())
+            .copied()
+            .collect();
+        for action in all {
+            assert!(
+                !retired_ids.contains(&action.id()),
+                "retired action still exposed: {}",
+                action.id()
+            );
+            // Every listed action must still resolve a gesture, i18n key and scope.
+            assert!(!action.i18n_key().is_empty());
+            let _ = action.default_gesture();
+            let _ = action.scope();
+        }
+        // Global scope only lists global actions and vice versa.
+        for &action in HotkeyAction::ALL_GLOBAL {
+            assert_eq!(action.scope(), HotkeyScope::Global);
+        }
+        for &action in HotkeyAction::ALL_IN_APP {
+            assert_eq!(action.scope(), HotkeyScope::InApp);
+        }
+        // A shortcut saved for a retired action no longer participates in conflict checks.
+        let mut s = AppSettings::default();
+        s.hotkey_bindings.insert(
+            "toggle_window_mode".to_string(),
+            "Ctrl+Alt+V".to_string(),
+        );
+        assert_eq!(
+            find_conflict(&s, HotkeyAction::ExternalBatch, "Ctrl+Alt+V"),
+            Some(HotkeyAction::ToggleWindow)
+        );
     }
 }

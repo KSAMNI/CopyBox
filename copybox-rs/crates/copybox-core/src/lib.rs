@@ -5,11 +5,9 @@ pub mod database;
 pub mod hotkeys;
 pub mod i18n;
 pub mod lan_crypto;
-pub mod lan_sync;
 pub mod macros;
 pub mod models;
 pub mod profile_backup;
-pub mod qrcode;
 pub mod sensitive;
 pub mod settings;
 pub mod theme;
@@ -18,10 +16,7 @@ pub mod theme;
 mod tests {
     use std::collections::HashMap;
     use std::fs;
-    use std::io::{Read, Write};
-    use std::net::TcpStream;
     use std::path::Path;
-    use std::sync::Arc;
 
     use super::*;
     use crate::database::DatabaseService;
@@ -242,15 +237,25 @@ mod tests {
 
     #[test]
     fn test_v49_settings_compat_and_in_place_card_update() {
-        // Legacy settings.json missing all v4.9.0 fields must deserialize cleanly with sensible defaults
+        // Legacy settings.json missing newer fields must deserialize cleanly with sensible defaults.
         let legacy_json = r#"{"WindowMode":"Sidebar","Language":"zh-CN","ThemeMode":"Dark"}"#;
         let mut s: models::AppSettings = serde_json::from_str(legacy_json).expect("legacy json");
-        assert!(s.is_sidebar_mode());
+        // Retired sidebar/centered docking and theme presets are normalized on load.
+        assert!(s.normalize_retired_settings());
+        assert_eq!(s.window_mode, "Cursor");
         assert_eq!(s.cursor_panel_style, "Compact");
+        assert_eq!(s.theme_mode, "System");
+        assert!(!s.is_sidebar_mode());
+        assert!(!s.is_centered_mode());
+        assert!(s.is_cursor_mode());
+        assert!(!s.cursor_uses_wide());
+        assert!(s.uses_compact_layout());
+        assert!(!s.uses_wide_layout());
         assert_eq!(s.cursor_anchor, "NearCursor");
         assert!(s.prefer_text_caret);
         assert!(!s.auto_focus_search_on_open);
         assert!(s.enable_window_animations);
+        // Legacy size fields are still carried for the host but only the compact pair is used.
         assert_eq!(s.sidebar_width_dip, 360);
         assert_eq!(s.centered_width_dip, 860);
         assert_eq!(s.centered_height_dip, 580);
@@ -259,11 +264,12 @@ mod tests {
         assert_eq!(s.cursor_wide_width_dip, 780);
         assert_eq!(s.cursor_wide_height_dip, 500);
 
-        s.window_mode = "Cursor".to_string();
+        // Stale values can no longer switch layouts even if a caller writes them directly.
+        s.window_mode = "Sidebar".to_string();
+        s.cursor_panel_style = "Wide".to_string();
         assert!(s.is_cursor_mode());
         assert!(s.uses_compact_layout());
-        s.cursor_panel_style = "Wide".to_string();
-        assert!(s.uses_wide_layout());
+        assert!(!s.uses_wide_layout());
         s.sidebar_width_dip = 480;
         s.cursor_wide_width_dip = 1040;
         s.reset_window_sizes();
@@ -378,64 +384,6 @@ mod tests {
             after_reopen,
             vec![p1_id, p2_id, newest_id, t1_id, t3_id, c1_id, t2_id]
         );
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn test_qrcode_and_lan_crypto_and_http_server() {
-        let qr = qrcode::encode_to_matrix("http://192.168.1.10:28560/?t=abcd1234");
-        assert!(qr.size >= 25);
-        // Top-left finder pattern center (3,3) must be dark
-        assert!(qr.get(3, 3));
-        assert!(qr.get(0, 0));
-
-        // AES-256-GCM wire format roundtrip
-        let pkt = lan_crypto::encrypt_peer_packet("hello LAN 同步", "1234", "nodeA");
-        assert_eq!(&pkt[0..4], b"CBV3");
-        let (sender, plain) = lan_crypto::try_decrypt_peer_packet(&pkt, "1234").expect("decrypt");
-        assert_eq!(sender, "nodeA");
-        assert_eq!(plain, "hello LAN 同步");
-        assert!(lan_crypto::try_decrypt_peer_packet(&pkt, "wrong").is_none());
-
-        // Live HTTP server loopback test
-        let dir = temp_dir("lan_http");
-        let db = Arc::new(DatabaseService::open(&dir).unwrap());
-        let cb = Arc::new(|_ev: lan_sync::LanEvent| {});
-        let mut srv = lan_sync::LanSyncServer::start(
-            db.clone(),
-            "127.0.0.1".to_string(),
-            28565,
-            true,
-            cb,
-        )
-        .expect("start lan server");
-
-        // 1. Unauthorized -> 403
-        let mut s1 = TcpStream::connect(("127.0.0.1", srv.active_port)).unwrap();
-        s1.write_all(b"GET /api/items?t=bad HTTP/1.1\r\nHost: localhost\r\n\r\n")
-            .unwrap();
-        let mut resp1 = String::new();
-        s1.read_to_string(&mut resp1).unwrap();
-        assert!(resp1.contains("403 Forbidden"));
-
-        // 2. Authorized POST /api/text -> 200 + DB inserted
-        let body = "来自手机的测试文本";
-        let req2 = format!(
-            "POST /api/text?t={} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{}",
-            srv.session_token,
-            body.len(),
-            body
-        );
-        let mut s2 = TcpStream::connect(("127.0.0.1", srv.active_port)).unwrap();
-        s2.write_all(req2.as_bytes()).unwrap();
-        let mut resp2 = String::new();
-        s2.read_to_string(&mut resp2).unwrap();
-        assert!(resp2.contains("200 OK"));
-
-        let items = db.get_recent_items("来自手机", "all", 10).unwrap();
-        assert_eq!(items.len(), 1);
-
-        srv.stop();
         let _ = fs::remove_dir_all(&dir);
     }
 }

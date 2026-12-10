@@ -20,8 +20,6 @@ hex = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 uuid = { version = "1", features = ["v4"] }
 regex = "1"
-aes-gcm = "0.10"
-rand = "0.8"
 windows-core = "0.58"
 windows = { version = "0.58", features = [
     "implement",

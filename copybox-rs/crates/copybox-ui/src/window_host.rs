@@ -13,13 +13,10 @@ use copybox_core::hotkeys::{
 };
 use copybox_core::i18n::{tr, tr_fmt1, tr_fmt2};
 use copybox_core::lan_crypto::sha256_hex;
-use copybox_core::lan_sync::{LanEvent, LanSyncServer, DEFAULT_HTTP_PORT};
 use copybox_core::macros::{extract_input_prompts, has_input_prompts};
 use copybox_core::models::ClipboardItem;
 use copybox_core::profile_backup::{export_package, import_package};
-use copybox_core::qrcode::encode_to_matrix;
 use copybox_core::settings::SettingsManager;
-use copybox_core::theme::{is_light_theme, normalize_window_opacity};
 use copybox_win::clipboard::{
     attach_clipboard_listener, capture_current_clipboard, detach_clipboard_listener,
     get_clipboard_text, set_clipboard_text, ClipboardGuard,
@@ -39,8 +36,8 @@ use copybox_win::paste::{
 };
 use copybox_win::sound::{play_copy_cue, play_pop_cue};
 use copybox_win::sys_ctrl::{
-    check_window_uipi_mismatch, get_best_lan_ip, open_file_in_shell, open_url_or_uri,
-    restart_as_administrator, reveal_file_in_explorer, set_start_with_windows, UipiMismatch,
+    check_window_uipi_mismatch, open_file_in_shell, open_url_or_uri, restart_as_administrator,
+    reveal_file_in_explorer, set_start_with_windows, system_uses_light_theme, UipiMismatch,
 };
 use copybox_win::tray::{
     TrayIcon, TRAY_CMD_CLEAR, TRAY_CMD_DND, TRAY_CMD_ELEVATE, TRAY_CMD_EXIT, TRAY_CMD_EXT_BATCH,
@@ -48,8 +45,7 @@ use copybox_win::tray::{
 };
 use copybox_win::window_fx::{
     apply_window_backdrop, compute_cursor_popup_rect, get_cursor_pos, get_monitor_bounds_at_point,
-    get_target_monitor_bounds, get_window_rect, is_foreground_fullscreen_or_game,
-    resolve_cursor_wakeup_anchor, MonitorBounds,
+    get_target_monitor_bounds, get_window_rect, resolve_cursor_wakeup_anchor, MonitorBounds,
 };
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -69,29 +65,28 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetAncestor,
     GetClassNameW, GetClientRect, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindow,
-    GetWindowLongPtrW, IsIconic, IsWindowVisible, KillTimer, LoadCursorW, LoadImageW, PostMessageW,
+    GetWindowLongPtrW, IsIconic, KillTimer, LoadCursorW, LoadImageW, PostMessageW,
     PostQuitMessage, RegisterClassW, SendMessageW, SetCursor, SetForegroundWindow, SetTimer,
     SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow, TranslateMessage,
     UnhookWindowsHookEx, WindowFromPoint, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, GA_ROOT,
     GWLP_USERDATA, GWL_EXSTYLE, GWL_STYLE, GW_HWNDPREV, HHOOK, HICON, HTBOTTOM, HTBOTTOMLEFT,
     HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
-    HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_CROSS, IDC_HAND,
+    HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_CROSS, IDC_HAND,
     IDC_NO, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IMAGE_ICON,
     KBDLLHOOKSTRUCT,
     LLKHF_ALTDOWN, LLKHF_INJECTED, LR_DEFAULTSIZE, LR_SHARED, MA_NOACTIVATE, MINMAXINFO, MSG,
     MSLLHOOKSTRUCT, SIZE_MINIMIZED, SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON,
     SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
-    SW_MINIMIZE, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE, WA_INACTIVE, WH_KEYBOARD_LL, WH_MOUSE_LL,
+    SW_SHOWNOACTIVATE, WA_INACTIVE, WH_KEYBOARD_LL, WH_MOUSE_LL,
     WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_DESTROY,
     WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_HOTKEY,
     WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDOWN,
     WM_NCRBUTTONDOWN, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETICON, WM_SIZE,
-    WM_SIZING, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSW, WS_EX_APPWINDOW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+    WM_SIZING, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSW,
+    WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-use crate::centered_view::render_centered;
 use crate::context_menu::{
     confirm_dialog, pick_folder, pick_open_file, pick_save_file, show_card_context_menu,
     show_tag_assign_menu, show_tag_delete_menu, CardMenuChoice,
@@ -110,7 +105,6 @@ const MAIN_CLASS_NAME: PCWSTR = w!("CopyBoxMainHostWindow");
 const WM_APP_OCR_DONE: u32 = WM_APP + 10;
 const WM_APP_BACKFILL_PROGRESS: u32 = WM_APP + 11;
 const WM_APP_BACKFILL_DONE: u32 = WM_APP + 12;
-const WM_APP_LAN_EVENT: u32 = WM_APP + 13;
 const WM_APP_OUTSIDE_CLICK: u32 = WM_APP + 15;
 const WM_APP_ANIM_TICK: u32 = WM_APP + 16;
 const WM_APP_NOACT_KEY: u32 = WM_APP + 17;
@@ -461,26 +455,6 @@ unsafe extern "system" fn low_level_win_v_proc(
     CallNextHookEx(None, code, wparam, lparam)
 }
 
-fn is_window_above_foreground(hwnd: HWND) -> bool {
-    unsafe {
-        let fg = GetForegroundWindow();
-        if fg.0.is_null() || fg == hwnd {
-            return true;
-        }
-        let mut cur = GetWindow(fg, GW_HWNDPREV).unwrap_or_default();
-        let mut steps = 0u32;
-        while !cur.0.is_null() && steps < 256 {
-            if cur == hwnd {
-                return true;
-            }
-            cur = GetWindow(cur, GW_HWNDPREV).unwrap_or_default();
-            steps += 1;
-        }
-        false
-    }
-}
-
-const TIMER_EDGE_POLL: usize = 1;
 const TIMER_MEM_REFRESH: usize = 2;
 const TIMER_IDLE_TRIM: usize = 5;
 const TIMER_CLICK_OUTSIDE: usize = 6;
@@ -488,13 +462,6 @@ const TIMER_HOVER_PREVIEW: usize = 7;
 const TIMER_RESIZE_BADGE: usize = 8;
 const TIMER_DRAG_AUTOSCROLL: usize = 9;
 const TIMER_RESIZE_FLUSH: usize = 10;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HostWindowMode {
-    Sidebar,
-    Centered,
-    Cursor,
-}
 
 #[derive(Clone, Copy)]
 struct ActiveResize {
@@ -532,14 +499,6 @@ fn cursor_for_resize_ht(ht: u32) -> PCWSTR {
 
 #[derive(Clone, Copy)]
 enum WindowAnim {
-    SidebarSlide {
-        start_x: i32,
-        target_x: i32,
-        y: i32,
-        started_at: Instant,
-        duration_ms: f32,
-        hide_on_finish: bool,
-    },
     PopoverFade {
         x: i32,
         start_y: i32,
@@ -580,7 +539,6 @@ struct WindowHost {
     tray: Option<TrayIcon>,
     tray_icon: Option<HICON>,
     tray_allowed: bool,
-    styled_mode: HostWindowMode,
     surface_is_layered: bool,
     last_layered_ok: bool,
 
@@ -595,12 +553,9 @@ struct WindowHost {
     drag_candidate: Option<(usize, i32, i32, RectF)>,
     alt_drag_paste: Option<usize>,
     pending_multi_toggle: Option<usize>,
-    edge_dwell_ticks: u8,
-    outside_hover_ticks: u8,
-    mouse_entered_after_show: bool,
-    last_hide_at: Instant,
     db_dirty: bool,
     chrome_dirty: bool,
+    system_light: bool,
     shown_at: Instant,
     prev_mouse_down: bool,
     mouse_hook: Option<HHOOK>,
@@ -612,71 +567,20 @@ struct WindowHost {
     preview_popup: PreviewPopup,
     pending_preview_card_id: Option<i64>,
     pending_preview_idx: Option<usize>,
-    lan_queue: Arc<Mutex<Vec<LanEvent>>>,
     drop_queue: Arc<Mutex<Vec<DropTargetEvent>>>,
 }
 
 impl WindowHost {
-    fn window_mode(&self) -> HostWindowMode {
-        let s = &self.state.settings_mgr.settings;
-        if s.is_centered_mode() {
-            HostWindowMode::Centered
-        } else if s.is_cursor_mode() {
-            HostWindowMode::Cursor
-        } else {
-            HostWindowMode::Sidebar
-        }
-    }
-
-    fn is_sidebar_mode(&self) -> bool {
-        self.window_mode() == HostWindowMode::Sidebar
-    }
-
-    fn is_centered_mode(&self) -> bool {
-        self.window_mode() == HostWindowMode::Centered
-    }
-
-    fn is_cursor_mode(&self) -> bool {
-        self.window_mode() == HostWindowMode::Cursor
-    }
-
-    fn uses_compact_layout(&self) -> bool {
-        self.state.settings_mgr.settings.uses_compact_layout()
-    }
-
-    fn uses_wide_layout(&self) -> bool {
-        self.state.settings_mgr.settings.uses_wide_layout()
-    }
-
-    /// Min/max resize DIP bounds `(min_w, max_w, min_h, max_h)` for the active mode & style.
+    /// Min/max resize DIP bounds `(min_w, max_w, min_h, max_h)` for the Compact popover.
     fn resize_dip_limits(&self) -> (i32, i32, i32, i32) {
-        match self.window_mode() {
-            HostWindowMode::Sidebar => (320, 560, 320, 4000),
-            HostWindowMode::Centered => (420, 1400, 380, 1050),
-            HostWindowMode::Cursor => {
-                if self.uses_wide_layout() {
-                    (420, 1400, 360, 1050)
-                } else {
-                    (320, 560, 360, 980)
-                }
-            }
-        }
+        (320, 560, 360, 980)
     }
 
-    /// Returns true when the window renders via 32bpp premultiplied per-pixel alpha
-    /// (`UpdateLayeredWindow(ULW_ALPHA)`) so background translucency NEVER fades foreground text/icons.
-    /// Centered & Cursor modes ALWAYS use LayeredSurface for 12px R-corners + 120FPS alpha micro-animations.
-    /// Only Win11 native DWM Mica/Acrylic at 0% transparency on Sidebar uses `ID2D1HwndRenderTarget`.
+    /// The popover ALWAYS renders through the 32bpp premultiplied per-pixel alpha
+    /// `UpdateLayeredWindow(ULW_ALPHA)` surface: background translucency never fades
+    /// foreground text/icons, and the 120FPS master-alpha micro-animations stay smooth.
     fn uses_layered_surface(&self) -> bool {
-        if !self.is_sidebar_mode() {
-            return true;
-        }
-        let s = &self.state.settings_mgr.settings;
-        let op = normalize_window_opacity(s.window_opacity);
-        let use_dwm_backdrop = (s.backdrop_material.eq_ignore_ascii_case("Mica")
-            || s.backdrop_material.eq_ignore_ascii_case("Acrylic"))
-            && op >= 0.99;
-        !use_dwm_backdrop
+        true
     }
 
     fn invalidate(&self) {
@@ -685,171 +589,11 @@ impl WindowHost {
         }
     }
 
-    fn sync_window_mode_styles(&mut self, keep_visible: bool) {
-        let want_mode = self.window_mode();
-        let want_layered = self.uses_layered_surface();
-        let prev_modal = self.in_modal_dialog;
-        self.in_modal_dialog = true;
-
-        self.window_anim = None;
-        stop_vsync_anim_pacer();
-
-        // Release render targets so bitmaps are cleanly created for the active surface pipeline
-        self.thumbs.clear();
-        self.rt = None;
-        self.layered = None;
-        self.styled_mode = want_mode;
-        self.surface_is_layered = want_layered;
-        self.chrome_dirty = true;
-
-        let (_, _, tx, y, w, h) = self.compute_target_geometry();
-
-        unsafe {
-            // Hide briefly so Explorer Taskbar immediately adds/removes the Taskbar button
-            // AND clearing WS_EX_LAYERED cleanly resets Windows's layered surface state!
-            let _ = ShowWindow(self.hwnd, SW_HIDE);
-
-            let base_ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
-            let cleared_ex = base_ex
-                & !((WS_EX_LAYERED.0
-                    | WS_EX_TOOLWINDOW.0
-                    | WS_EX_APPWINDOW.0
-                    | WS_EX_TOPMOST.0
-                    | WS_EX_NOACTIVATE.0) as isize);
-            SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, cleared_ex);
-
-            match want_mode {
-                HostWindowMode::Centered => {
-                    // Centered mode: Taskbar app window (WS_EX_APPWINDOW, NOT Topmost, NOT ToolWindow) + per-pixel alpha ULW
-                    // + WS_EX_NOACTIVATE so opening/clicking cards NEVER steals Explorer rename/input focus!
-                    let style = (WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU).0 as isize;
-                    SetWindowLongPtrW(self.hwnd, GWL_STYLE, style);
-                    let ex = cleared_ex
-                        | ((WS_EX_APPWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE).0 as isize);
-                    SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex);
-                    let _ = SetWindowPos(
-                        self.hwnd,
-                        HWND_NOTOPMOST,
-                        tx,
-                        y,
-                        w,
-                        h,
-                        SWP_FRAMECHANGED | SWP_NOACTIVATE,
-                    );
-                }
-                HostWindowMode::Cursor => {
-                    // Cursor Follow mode: floating topmost tool-popover hidden from Taskbar, per-pixel alpha ULW, 0 focus theft
-                    let style = WS_POPUP.0 as isize;
-                    SetWindowLongPtrW(self.hwnd, GWL_STYLE, style);
-                    let ex = cleared_ex
-                        | ((WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_NOACTIVATE).0
-                            as isize);
-                    SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex);
-                    let _ = SetWindowPos(
-                        self.hwnd,
-                        HWND_TOPMOST,
-                        tx,
-                        y,
-                        w,
-                        h,
-                        SWP_FRAMECHANGED | SWP_NOACTIVATE,
-                    );
-                }
-                HostWindowMode::Sidebar => {
-                    // Sidebar mode: topmost edge drawer hidden from Taskbar; WS_EX_NOACTIVATE preserves target window input focus!
-                    let style = WS_POPUP.0 as isize;
-                    SetWindowLongPtrW(self.hwnd, GWL_STYLE, style);
-                    let layered_flag = if want_layered { WS_EX_LAYERED.0 } else { 0 };
-                    let ex = cleared_ex
-                        | ((WS_EX_TOOLWINDOW.0
-                            | WS_EX_TOPMOST.0
-                            | WS_EX_NOACTIVATE.0
-                            | layered_flag) as isize);
-                    SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex);
-                    let _ = SetWindowPos(
-                        self.hwnd,
-                        HWND_TOPMOST,
-                        tx,
-                        y,
-                        w,
-                        h,
-                        SWP_FRAMECHANGED | SWP_NOACTIVATE,
-                    );
-                }
-            }
-
-            self.apply_visual_chrome();
-
-            if want_mode == HostWindowMode::Centered {
-                let _ = KillTimer(self.hwnd, TIMER_CLICK_OUTSIDE);
-                if self.state.settings_mgr.settings.hide_on_deactivate && keep_visible {
-                    self.install_outside_mouse_hook();
-                } else {
-                    self.uninstall_outside_mouse_hook();
-                }
-            }
-
-            if keep_visible {
-                self.visible = true;
-                match want_mode {
-                    HostWindowMode::Centered => {
-                        self.paint();
-                        let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-                        let _ = SetWindowPos(
-                            self.hwnd,
-                            HWND_TOP,
-                            tx,
-                            y,
-                            w,
-                            h,
-                            SWP_NOACTIVATE,
-                        );
-                        let _ = ValidateRect(self.hwnd, None);
-                    }
-                    HostWindowMode::Cursor => {
-                        self.paint();
-                        let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-                        let _ = SetWindowPos(
-                            self.hwnd,
-                            HWND_TOPMOST,
-                            tx,
-                            y,
-                            w,
-                            h,
-                            SWP_NOACTIVATE,
-                        );
-                        let _ = ValidateRect(self.hwnd, None);
-                        let _ = SetTimer(self.hwnd, TIMER_CLICK_OUTSIDE, 25, None);
-                        self.install_outside_mouse_hook();
-                    }
-                    HostWindowMode::Sidebar => {
-                        if self.uses_layered_surface() {
-                            self.paint();
-                            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-                        } else {
-                            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-                            self.paint();
-                        }
-                        let _ = ValidateRect(self.hwnd, None);
-                        let _ = SetTimer(self.hwnd, TIMER_CLICK_OUTSIDE, 25, None);
-                        self.install_outside_mouse_hook();
-                    }
-                }
-                // Reset click/grace timers so the click that switched mode NEVER auto-hides the new window!
-                self.shown_at = Instant::now();
-                self.outside_hover_ticks = 0;
-                self.mouse_entered_after_show = false;
-                self.prev_mouse_down = true;
-            }
-        }
-
-        self.in_modal_dialog = prev_modal;
-    }
-
     fn apply_visual_chrome(&mut self) {
         self.chrome_dirty = false;
-        let dark = !is_light_theme(&self.state.settings_mgr.settings.theme_mode);
-        let backdrop = self.state.settings_mgr.settings.backdrop_material.clone();
+        let system_light = system_uses_light_theme();
+        self.system_light = system_light;
+        let dark = !system_light;
         let want_layered = self.uses_layered_surface();
         let mut surface_changed = false;
 
@@ -1087,14 +831,6 @@ impl WindowHost {
                     self.paste_item(&it, true);
                 }
             }
-            HotkeyAction::ToggleWindowMode => {
-                let next = match self.window_mode() {
-                    HostWindowMode::Sidebar => "Centered",
-                    HostWindowMode::Centered => "Cursor",
-                    HostWindowMode::Cursor => "Sidebar",
-                };
-                self.dispatch_action(UiAction::SetWindowMode(next), 0.0);
-            }
             HotkeyAction::ToggleDnd => {
                 let next = !self.state.settings_mgr.settings.is_manual_dnd_mode;
                 self.state.settings_mgr.settings.is_manual_dnd_mode = next;
@@ -1120,12 +856,6 @@ impl WindowHost {
                 self.state.focused = FocusedField::Scratchpad;
                 self.activate_for_input();
                 self.invalidate();
-            }
-            HotkeyAction::OpenLanSync => {
-                if !self.visible {
-                    self.show_window(false);
-                }
-                self.toggle_lan_server();
             }
             HotkeyAction::OpenSettings => self.show_window(true),
             HotkeyAction::PinLatestImage => {
@@ -1163,15 +893,10 @@ impl WindowHost {
     fn execute_in_app_hotkey(&mut self, action: HotkeyAction) -> bool {
         match action {
             HotkeyAction::InAppSearch => {
-                let in_settings = (self.uses_compact_layout()
-                    && self.state.sidebar_view == SidebarView::Settings)
-                    || self.state.overlay == ActiveOverlay::CenteredSettings;
-                if in_settings {
+                if self.state.sidebar_view == SidebarView::Settings {
                     self.state.focused = FocusedField::SettingsSearch;
                 } else {
-                    if self.uses_compact_layout() {
-                        self.state.sidebar_view = SidebarView::Clipboard;
-                    }
+                    self.state.sidebar_view = SidebarView::Clipboard;
                     self.state.overlay = ActiveOverlay::None;
                     self.state.focused = FocusedField::Search;
                 }
@@ -1264,19 +989,13 @@ impl WindowHost {
                 self.dispatch_action(UiAction::TogglePinWindow, 0.0);
                 true
             }
-            HotkeyAction::InAppQuickTheme => {
-                self.dispatch_action(UiAction::QuickToggleTheme, 0.0);
-                true
-            }
             HotkeyAction::InAppSwitchTab => {
-                if self.uses_compact_layout() {
-                    let next = if self.state.sidebar_view == SidebarView::Clipboard {
-                        SidebarView::Settings
-                    } else {
-                        SidebarView::Clipboard
-                    };
-                    self.dispatch_action(UiAction::SwitchTab(next), 0.0);
-                }
+                let next = if self.state.sidebar_view == SidebarView::Clipboard {
+                    SidebarView::Settings
+                } else {
+                    SidebarView::Clipboard
+                };
+                self.dispatch_action(UiAction::SwitchTab(next), 0.0);
                 true
             }
             HotkeyAction::InAppOpenSettings => {
@@ -1375,178 +1094,18 @@ impl WindowHost {
         }
     }
 
-    fn resolve_dock_left_for_cursor(&mut self, mon: &MonitorBounds) -> bool {
-        let edge = &self.state.settings_mgr.settings.dock_edge;
-        if edge.eq_ignore_ascii_case("Left") {
-            self.active_dock_left = true;
-        } else if edge.eq_ignore_ascii_case("Auto") {
-            if let Some(pt) = get_cursor_pos() {
-                let mid_x = (mon.monitor_rect.left + mon.monitor_rect.right) / 2;
-                self.active_dock_left = pt.x < mid_x;
-            }
-        } else {
-            self.active_dock_left = false;
-        }
-        self.active_dock_left
-    }
-
     fn compute_target_geometry(&mut self) -> (MonitorBounds, i32, i32, i32, i32, i32) {
         let s = self.state.settings_mgr.settings.clone();
-        match self.window_mode() {
-            HostWindowMode::Sidebar => {
-                let mon = get_target_monitor_bounds(&s.monitor_strategy);
-                self.dpi_scale = mon.dpi_scale_x.max(1.0) as f32;
-                let wr = mon.work_rect;
-                let sb_w_dip = s.sidebar_width_dip.clamp(320, 560) as f32;
-                let w = (sb_w_dip * self.dpi_scale).round() as i32;
-                let work_h = (wr.bottom - wr.top).max(400);
-                let pct = s.sidebar_height_percent.clamp(45, 100);
-                let h = ((work_h as f32 * pct as f32 / 100.0).round() as i32).clamp(320, work_h);
-                let align = &s.sidebar_vertical_align;
-                let y = if align.eq_ignore_ascii_case("Top") {
-                    wr.top
-                } else if align.eq_ignore_ascii_case("Bottom") {
-                    wr.bottom - h
-                } else {
-                    wr.top + (work_h - h) / 2
-                };
-
-                if s.dock_edge.eq_ignore_ascii_case("Left") {
-                    self.active_dock_left = true;
-                } else if !s.dock_edge.eq_ignore_ascii_case("Auto") {
-                    self.active_dock_left = false;
-                }
-                let is_left = self.active_dock_left;
-                let target_x = if is_left { wr.left } else { wr.right - w };
-                let off_x = if is_left { wr.left - w } else { wr.right };
-                (mon, off_x, target_x, y, w, h)
-            }
-            HostWindowMode::Centered => {
-                let mon = get_target_monitor_bounds(&s.monitor_strategy);
-                self.dpi_scale = mon.dpi_scale_x.max(1.0) as f32;
-                let wr = mon.work_rect;
-                let work_w = (wr.right - wr.left).max(420);
-                let work_h = (wr.bottom - wr.top).max(380);
-                let dip_w = s.centered_width_dip.clamp(420, 1400) as f32;
-                let dip_h = s.centered_height_dip.clamp(380, 1050) as f32;
-                let w = ((dip_w * self.dpi_scale).round() as i32).min((work_w - 16).max(320));
-                let h = ((dip_h * self.dpi_scale).round() as i32).min((work_h - 16).max(300));
-                let x = wr.left + (work_w - w) / 2;
-                let y = wr.top + (work_h - h) / 2;
-                (mon, x, x, y, w, h)
-            }
-            HostWindowMode::Cursor => {
-                let (anchor, _) = resolve_cursor_wakeup_anchor(s.prefer_text_caret);
-                let (dip_w, dip_h) = if s.cursor_uses_wide() {
-                    (
-                        s.cursor_wide_width_dip.clamp(420, 1400),
-                        s.cursor_wide_height_dip.clamp(360, 1050),
-                    )
-                } else {
-                    (
-                        s.cursor_compact_width_dip.clamp(320, 560),
-                        s.cursor_compact_height_dip.clamp(360, 980),
-                    )
-                };
-                let center_on = s.cursor_anchor.eq_ignore_ascii_case("CenterOnCursor");
-                let (mon, x, y, w, h) =
-                    compute_cursor_popup_rect(anchor, dip_w as f32, dip_h as f32, center_on);
-                self.dpi_scale = mon.dpi_scale_x.max(1.0) as f32;
-                (mon, x, x, y, w, h)
-            }
-        }
-    }
-
-    fn apply_sidebar_geometry_live(&mut self) {
-        if self.is_sidebar_mode() && self.visible {
-            self.cancel_hover_preview();
-            let (_, _, tx, y, w, h) = self.compute_target_geometry();
-            unsafe {
-                let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, tx, y, w, h, SWP_NOACTIVATE);
-            }
-            if self.uses_layered_surface() {
-                self.paint();
-                unsafe {
-                    let _ = ValidateRect(self.hwnd, None);
-                }
-            } else {
-                self.invalidate();
-            }
-        }
-    }
-
-    /// Smoothly morphs the live Cursor popover between Compact <-> Wide around its current center.
-    fn apply_cursor_panel_style_live(&mut self, style: &str) {
-        let want_wide = style.eq_ignore_ascii_case("Wide");
-        let was_wide = self.uses_wide_layout();
-        self.state.settings_mgr.settings.cursor_panel_style = if want_wide {
-            "Wide".to_string()
-        } else {
-            "Compact".to_string()
-        };
-        let _ = self.state.settings_mgr.save();
-
-        // Preserve active Settings / Hotkeys view across Compact <-> Wide switch!
-        if want_wide && !was_wide {
-            match self.state.sidebar_view {
-                SidebarView::Settings => {
-                    self.state.sidebar_view = SidebarView::Clipboard;
-                    self.state.overlay = ActiveOverlay::CenteredSettings;
-                }
-                SidebarView::Hotkeys => {
-                    self.state.sidebar_view = SidebarView::Clipboard;
-                    self.state.overlay = ActiveOverlay::CenteredHotkeys;
-                }
-                _ => {
-                    self.state.sidebar_view = SidebarView::Clipboard;
-                }
-            }
-        } else if !want_wide && was_wide {
-            match self.state.overlay {
-                ActiveOverlay::CenteredSettings => {
-                    self.state.overlay = ActiveOverlay::None;
-                    self.state.sidebar_view = SidebarView::Settings;
-                }
-                ActiveOverlay::CenteredHotkeys => {
-                    self.state.overlay = ActiveOverlay::None;
-                    self.state.sidebar_view = SidebarView::Hotkeys;
-                }
-                _ => {}
-            }
-        }
-
-        if self.is_cursor_mode() && self.visible {
-            self.cancel_hover_preview();
-            self.snap_open_anim_if_active();
-            let anchor = get_window_rect(self.hwnd)
-                .map(|r| POINT {
-                    x: (r.left + r.right) / 2,
-                    y: (r.top + r.bottom) / 2,
-                })
-                .or_else(get_cursor_pos)
-                .unwrap_or(POINT { x: 400, y: 300 });
-            let s = &self.state.settings_mgr.settings;
-            let (dip_w, dip_h) = if want_wide {
-                (
-                    s.cursor_wide_width_dip.clamp(420, 1400),
-                    s.cursor_wide_height_dip.clamp(360, 1050),
-                )
-            } else {
-                (
-                    s.cursor_compact_width_dip.clamp(320, 560),
-                    s.cursor_compact_height_dip.clamp(360, 980),
-                )
-            };
-            let (mon, x, y, w, h) = compute_cursor_popup_rect(anchor, dip_w as f32, dip_h as f32, true);
-            self.dpi_scale = mon.dpi_scale_x.max(1.0) as f32;
-            unsafe {
-                let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
-            }
-            self.paint();
-            unsafe {
-                let _ = ValidateRect(self.hwnd, None);
-            }
-        }
+        let (anchor, _) = resolve_cursor_wakeup_anchor(s.prefer_text_caret);
+        let dip_w = s.cursor_compact_width_dip.clamp(320, 560);
+        let dip_h = s.cursor_compact_height_dip.clamp(360, 980);
+        let center_on = s.cursor_anchor.eq_ignore_ascii_case("CenterOnCursor");
+        let (mon, x, y, w, h) =
+            compute_cursor_popup_rect(anchor, dip_w as f32, dip_h as f32, center_on);
+        self.dpi_scale = mon.dpi_scale_x.max(1.0) as f32;
+        // Keep the hover preview anchored on the monitor half the popover occupies.
+        self.active_dock_left = x + w / 2 < (mon.monitor_rect.left + mon.monitor_rect.right) / 2;
+        (mon, x, x, y, w, h)
     }
 
     fn apply_reset_window_sizes_live(&mut self) {
@@ -1558,44 +1117,13 @@ impl WindowHost {
         if self.visible {
             self.cancel_hover_preview();
             self.snap_open_anim_if_active();
-            match self.window_mode() {
-                HostWindowMode::Sidebar => {
-                    self.apply_sidebar_geometry_live();
-                }
-                HostWindowMode::Centered => {
-                    let (_, _, x, y, w, h) = self.compute_target_geometry();
-                    unsafe {
-                        let _ = SetWindowPos(self.hwnd, HWND_TOP, x, y, w, h, SWP_NOACTIVATE);
-                    }
-                    self.paint();
-                    unsafe {
-                        let _ = ValidateRect(self.hwnd, None);
-                    }
-                }
-                HostWindowMode::Cursor => {
-                    let anchor = get_window_rect(self.hwnd)
-                        .map(|r| POINT {
-                            x: (r.left + r.right) / 2,
-                            y: (r.top + r.bottom) / 2,
-                        })
-                        .or_else(get_cursor_pos)
-                        .unwrap_or(POINT { x: 400, y: 300 });
-                    let s = &self.state.settings_mgr.settings;
-                    let (dip_w, dip_h) = if s.cursor_uses_wide() {
-                        (s.cursor_wide_width_dip, s.cursor_wide_height_dip)
-                    } else {
-                        (s.cursor_compact_width_dip, s.cursor_compact_height_dip)
-                    };
-                    let (mon, x, y, w, h) = compute_cursor_popup_rect(anchor, dip_w as f32, dip_h as f32, true);
-                    self.dpi_scale = mon.dpi_scale_x.max(1.0) as f32;
-                    unsafe {
-                        let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
-                    }
-                    self.paint();
-                    unsafe {
-                        let _ = ValidateRect(self.hwnd, None);
-                    }
-                }
+            let (_, _, x, y, w, h) = self.compute_target_geometry();
+            unsafe {
+                let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
+            }
+            self.paint();
+            unsafe {
+                let _ = ValidateRect(self.hwnd, None);
             }
         }
     }
@@ -1608,47 +1136,18 @@ impl WindowHost {
         let px_h = (wr.bottom - wr.top).max(1);
         let dip_w = (px_w as f32 / self.dpi_scale).round() as i32;
         let dip_h = (px_h as f32 / self.dpi_scale).round() as i32;
-        let mode = self.window_mode();
-        let wide = self.uses_wide_layout();
         let s = &mut self.state.settings_mgr.settings;
-        match mode {
-            HostWindowMode::Sidebar => {
-                s.sidebar_width_dip = dip_w.clamp(320, 560);
-            }
-            HostWindowMode::Centered => {
-                s.centered_width_dip = dip_w.clamp(420, 1400);
-                s.centered_height_dip = dip_h.clamp(380, 1050);
-            }
-            HostWindowMode::Cursor => {
-                if wide {
-                    s.cursor_wide_width_dip = dip_w.clamp(420, 1400);
-                    s.cursor_wide_height_dip = dip_h.clamp(360, 1050);
-                } else {
-                    s.cursor_compact_width_dip = dip_w.clamp(320, 560);
-                    s.cursor_compact_height_dip = dip_h.clamp(360, 980);
-                }
-            }
-        }
+        s.cursor_compact_width_dip = dip_w.clamp(320, 560);
+        s.cursor_compact_height_dip = dip_h.clamp(360, 980);
         let _ = self.state.settings_mgr.save();
-        let cols = if wide {
-            Some(if dip_w < 540 {
-                1
-            } else if dip_w >= 960 {
-                3
-            } else {
-                2
-            })
-        } else {
-            None
-        };
-        self.state.set_resize_badge(dip_w, dip_h, cols);
+        self.state.set_resize_badge(dip_w, dip_h, None);
         unsafe {
             let _ = SetTimer(self.hwnd, TIMER_RESIZE_BADGE, 960, None);
         }
     }
 
-    /// Computes the clamped destination screen `RECT` for borderless edge/corner drag resizing.
-    /// Works identically across Centered, Cursor (Compact & Wide), and Sidebar without `WS_THICKFRAME`.
+    /// Computes the clamped destination screen `RECT` for borderless 4-edge/4-corner drag
+    /// resizing inside the Compact popover limits without `WS_THICKFRAME`.
     fn compute_resized_rect(&self, rz: ActiveResize, cur_pt: POINT) -> RECT {
         let dx = cur_pt.x - rz.start_cursor.x;
         let dy = cur_pt.y - rz.start_cursor.y;
@@ -1684,16 +1183,14 @@ impl WindowHost {
             _ => {}
         }
 
-        if !self.is_sidebar_mode() {
-            match rz.edge {
-                HTTOP | HTTOPLEFT | HTTOPRIGHT => {
-                    t = (rz.start_rect.top + dy).clamp(b - max_h, b - min_h);
-                }
-                HTBOTTOM | HTBOTTOMLEFT | HTBOTTOMRIGHT => {
-                    b = (rz.start_rect.bottom + dy).clamp(t + min_h, t + max_h);
-                }
-                _ => {}
+        match rz.edge {
+            HTTOP | HTTOPLEFT | HTTOPRIGHT => {
+                t = (rz.start_rect.top + dy).clamp(b - max_h, b - min_h);
             }
+            HTBOTTOM | HTBOTTOMLEFT | HTBOTTOMRIGHT => {
+                b = (rz.start_rect.bottom + dy).clamp(t + min_h, t + max_h);
+            }
+            _ => {}
         }
 
         RECT {
@@ -1710,18 +1207,7 @@ impl WindowHost {
         if show_badge {
             let dip_w = (new_w as f32 / self.dpi_scale).round() as i32;
             let dip_h = (new_h as f32 / self.dpi_scale).round() as i32;
-            let cols = if self.uses_wide_layout() {
-                Some(if dip_w < 540 {
-                    1
-                } else if dip_w >= 960 {
-                    3
-                } else {
-                    2
-                })
-            } else {
-                None
-            };
-            self.state.set_resize_badge(dip_w, dip_h, cols);
+            self.state.set_resize_badge(dip_w, dip_h, None);
         }
         unsafe {
             if self.uses_layered_surface() {
@@ -1820,9 +1306,6 @@ impl WindowHost {
     }
 
     fn start_window_move(&mut self, immediate: bool, fallback_client_px: (i32, i32)) {
-        if self.is_sidebar_mode() {
-            return;
-        }
         let Some(wr) = get_window_rect(self.hwnd) else {
             return;
         };
@@ -1919,7 +1402,7 @@ impl WindowHost {
             && !self.in_modal_dialog
             && self.state.settings_mgr.settings.enable_hover_preview
             && self.state.overlay == ActiveOverlay::None
-            && !(self.uses_compact_layout() && self.state.sidebar_view != SidebarView::Clipboard)
+            && self.state.sidebar_view == SidebarView::Clipboard
             && self.state.dragging_slider.is_none()
             && self.drag_candidate.is_none()
             && self.state.card_reorder.is_none()
@@ -2394,8 +1877,7 @@ impl WindowHost {
             self.state.clear_multi_select();
         }
 
-        let keep_open = (!self.is_centered_mode() && self.state.is_pinned)
-            || (self.is_centered_mode() && !self.state.settings_mgr.settings.hide_on_deactivate);
+        let keep_open = self.state.is_pinned;
         if !keep_open {
             self.dismiss_window(false);
         } else {
@@ -2482,7 +1964,7 @@ impl WindowHost {
             owner_rect,
             card_rect,
             self.active_dock_left,
-            !self.is_sidebar_mode(),
+            true,
             &mon,
             self.dpi_scale,
         );
@@ -2599,7 +2081,7 @@ impl WindowHost {
     }
 
     fn install_noactivate_kb_hook(&mut self) {
-        if !self.is_centered_mode() && self.state.is_pinned {
+        if self.state.is_pinned {
             self.uninstall_noactivate_kb_hook();
             return;
         }
@@ -2646,19 +2128,14 @@ impl WindowHost {
                 return;
             }
             self.cancel_hover_preview();
-            if self.state.overlay == ActiveOverlay::CenteredHotkeys {
-                self.state.overlay = ActiveOverlay::CenteredSettings;
-                self.invalidate();
-            } else if self.state.overlay != ActiveOverlay::None {
+            if self.state.overlay != ActiveOverlay::None {
                 self.state.overlay = ActiveOverlay::None;
                 self.state.focused = FocusedField::None;
                 self.invalidate();
-            } else if self.uses_compact_layout() && self.state.sidebar_view == SidebarView::Hotkeys
-            {
+            } else if self.state.sidebar_view == SidebarView::Hotkeys {
                 self.state.sidebar_view = SidebarView::Settings;
                 self.invalidate();
-            } else if self.uses_compact_layout() && self.state.sidebar_view == SidebarView::Settings
-            {
+            } else if self.state.sidebar_view == SidebarView::Settings {
                 self.state.sidebar_view = SidebarView::Clipboard;
                 self.invalidate();
             } else if self.state.multi_select_mode || !self.state.selected_card_ids.is_empty() {
@@ -2673,15 +2150,10 @@ impl WindowHost {
         }
 
         if ctrl && vk == b'F' as u16 {
-            let in_settings = (self.uses_compact_layout()
-                && self.state.sidebar_view == SidebarView::Settings)
-                || self.state.overlay == ActiveOverlay::CenteredSettings;
-            if in_settings {
+            if self.state.sidebar_view == SidebarView::Settings {
                 self.state.focused = FocusedField::SettingsSearch;
             } else {
-                if self.uses_compact_layout() {
-                    self.state.sidebar_view = SidebarView::Clipboard;
-                }
+                self.state.sidebar_view = SidebarView::Clipboard;
                 self.state.overlay = ActiveOverlay::None;
                 self.state.focused = FocusedField::Search;
             }
@@ -2692,7 +2164,7 @@ impl WindowHost {
 
         // Only run list navigation/paste while viewing clipboard cards (not inside Settings/Overlays)
         if self.state.overlay != ActiveOverlay::None
-            || (self.uses_compact_layout() && self.state.sidebar_view != SidebarView::Clipboard)
+            || self.state.sidebar_view != SidebarView::Clipboard
         {
             return;
         }
@@ -2701,11 +2173,7 @@ impl WindowHost {
         if n == 0 {
             return;
         }
-        let cols = if self.uses_compact_layout() {
-            1
-        } else {
-            self.state.wide_cols.max(1)
-        };
+        let cols = 1;
         if vk == VK_DOWN.0 {
             self.state.selected_index = (self.state.selected_index + cols).min(n - 1);
             let est_y = (self.state.selected_index / cols) as f32 * 96.0;
@@ -2756,33 +2224,19 @@ impl WindowHost {
         self.state.memory_text = get_formatted_memory_usage();
 
         if open_settings {
-            if self.uses_compact_layout() {
-                self.state.sidebar_view = SidebarView::Settings;
-            } else {
-                self.state.overlay = ActiveOverlay::CenteredSettings;
-            }
+            self.state.sidebar_view = SidebarView::Settings;
         }
 
-        let want_mode = self.window_mode();
-        if self.styled_mode != want_mode {
-            self.sync_window_mode_styles(false);
-        }
-
-        if want_mode == HostWindowMode::Sidebar && !self.visible {
-            let strat = self.state.settings_mgr.settings.monitor_strategy.clone();
-            let mon = get_target_monitor_bounds(&strat);
-            self.resolve_dock_left_for_cursor(&mon);
-        }
-
-        let (_, off_x, target_x, y, w, h) = self.compute_target_geometry();
-        if self.chrome_dirty {
+        let (_, _off_x, target_x, y, w, h) = self.compute_target_geometry();
+        // Re-applies visual chrome on first show and after a live Windows light/dark switch.
+        if self.chrome_dirty || system_uses_light_theme() != self.system_light {
             self.apply_visual_chrome();
         }
         // Keep WS_EX_NOACTIVATE active unless user explicitly opted into auto-focusing Search on open!
         let want_auto_focus = !open_settings
             && self.state.settings_mgr.settings.auto_focus_search_on_open
             && self.state.overlay == ActiveOverlay::None
-            && !(self.uses_compact_layout() && self.state.sidebar_view != SidebarView::Clipboard);
+            && self.state.sidebar_view == SidebarView::Clipboard;
         if want_auto_focus {
             self.state.focused = FocusedField::Search;
         }
@@ -2793,132 +2247,45 @@ impl WindowHost {
 
         unsafe {
             let _ = KillTimer(self.hwnd, TIMER_IDLE_TRIM);
-            match want_mode {
-                HostWindowMode::Sidebar => {
-                    if !was_visible && anim_enabled {
-                        // Place off-screen at final size & pre-render full Direct2D frame BEFORE sliding;
-                        // SW_SHOWNOACTIVATE guarantees the active foreground app NEVER loses focus!
-                        let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, off_x, y, w, h, SWP_NOACTIVATE);
-                        if self.uses_layered_surface() {
-                            self.paint();
-                            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-                        } else {
-                            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-                            self.paint();
-                        }
-                        let _ = ValidateRect(self.hwnd, None);
-
-                        self.window_anim = Some(WindowAnim::SidebarSlide {
-                            start_x: off_x,
-                            target_x,
-                            y,
-                            started_at: Instant::now(),
-                            duration_ms: 145.0,
-                            hide_on_finish: false,
-                        });
-                        start_vsync_anim_pacer(self.hwnd);
-                    } else {
-                        self.window_anim = None;
-                        stop_vsync_anim_pacer();
-                        let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, target_x, y, w, h, SWP_NOACTIVATE);
-                        if self.uses_layered_surface() {
-                            self.paint();
-                            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-                        } else {
-                            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-                            self.paint();
-                        }
-                        let _ = ValidateRect(self.hwnd, None);
-                    }
-                }
-                HostWindowMode::Cursor => {
-                    self.window_anim = None;
-                    stop_vsync_anim_pacer();
-                    let lift_px = (10.0 * self.dpi_scale).round() as i32;
-                    if !was_visible && anim_enabled {
-                        let start_y = y + lift_px;
-                        let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, target_x, start_y, w, h, SWP_NOACTIVATE);
-                        // Pre-render Direct2D ONCE at alpha=0 -> hardware UpdateLayeredWindow animates Y + alpha at 120FPS!
-                        self.paint_with_alpha(Some(POINT { x: target_x, y: start_y }), 0);
-                        let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-                        let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, target_x, start_y, w, h, SWP_NOACTIVATE);
-                        let _ = ValidateRect(self.hwnd, None);
-                        self.window_anim = Some(WindowAnim::PopoverFade {
-                            x: target_x,
-                            start_y,
-                            target_y: y,
-                            start_alpha: 0,
-                            target_alpha: 255,
-                            started_at: Instant::now(),
-                            duration_ms: 110.0,
-                            hide_on_finish: false,
-                        });
-                        start_vsync_anim_pacer(self.hwnd);
-                    } else {
-                        let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, target_x, y, w, h, SWP_NOACTIVATE);
-                        self.paint();
-                        let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-                        let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, target_x, y, w, h, SWP_NOACTIVATE);
-                        let _ = ValidateRect(self.hwnd, None);
-                    }
-                }
-                HostWindowMode::Centered => {
-                    self.window_anim = None;
-                    stop_vsync_anim_pacer();
-                    let was_iconic = IsIconic(self.hwnd).as_bool();
-                    if was_iconic {
-                        let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-                    }
-                    let lift_px = (12.0 * self.dpi_scale).round() as i32;
-                    if !was_visible && anim_enabled {
-                        let start_y = y + lift_px;
-                        let _ = SetWindowPos(self.hwnd, HWND_TOP, target_x, start_y, w, h, SWP_NOACTIVATE);
-                        self.paint_with_alpha(Some(POINT { x: target_x, y: start_y }), 0);
-                        let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-                        let _ = SetWindowPos(self.hwnd, HWND_TOP, target_x, start_y, w, h, SWP_NOACTIVATE);
-                        let _ = ValidateRect(self.hwnd, None);
-                        self.window_anim = Some(WindowAnim::PopoverFade {
-                            x: target_x,
-                            start_y,
-                            target_y: y,
-                            start_alpha: 0,
-                            target_alpha: 255,
-                            started_at: Instant::now(),
-                            duration_ms: 120.0,
-                            hide_on_finish: false,
-                        });
-                        start_vsync_anim_pacer(self.hwnd);
-                    } else {
-                        let _ = SetWindowPos(self.hwnd, HWND_TOP, target_x, y, w, h, SWP_NOACTIVATE);
-                        self.paint();
-                        let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-                        let _ = SetWindowPos(self.hwnd, HWND_TOP, target_x, y, w, h, SWP_NOACTIVATE);
-                        let _ = ValidateRect(self.hwnd, None);
-                    }
-                }
+            self.window_anim = None;
+            stop_vsync_anim_pacer();
+            let lift_px = (10.0 * self.dpi_scale).round() as i32;
+            if !was_visible && anim_enabled {
+                let start_y = y + lift_px;
+                let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, target_x, start_y, w, h, SWP_NOACTIVATE);
+                // Pre-render Direct2D ONCE at alpha=0 -> hardware UpdateLayeredWindow animates Y + alpha at 120FPS!
+                self.paint_with_alpha(Some(POINT { x: target_x, y: start_y }), 0);
+                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, target_x, start_y, w, h, SWP_NOACTIVATE);
+                let _ = ValidateRect(self.hwnd, None);
+                self.window_anim = Some(WindowAnim::PopoverFade {
+                    x: target_x,
+                    start_y,
+                    target_y: y,
+                    start_alpha: 0,
+                    target_alpha: 255,
+                    started_at: Instant::now(),
+                    duration_ms: 110.0,
+                    hide_on_finish: false,
+                });
+                start_vsync_anim_pacer(self.hwnd);
+            } else {
+                let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, target_x, y, w, h, SWP_NOACTIVATE);
+                self.paint();
+                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, target_x, y, w, h, SWP_NOACTIVATE);
+                let _ = ValidateRect(self.hwnd, None);
             }
 
             self.visible = true;
             self.shown_at = Instant::now();
-            self.outside_hover_ticks = 0;
-            self.mouse_entered_after_show = false;
             self.prev_mouse_down = ((GetAsyncKeyState(VK_LBUTTON.0 as i32)
                 | GetAsyncKeyState(VK_RBUTTON.0 as i32)) as u16
                 & 0x8000)
                 != 0;
-            self.edge_dwell_ticks = 0;
             let _ = SetTimer(self.hwnd, TIMER_MEM_REFRESH, 2000, None);
-            if want_mode != HostWindowMode::Centered {
-                let _ = SetTimer(self.hwnd, TIMER_CLICK_OUTSIDE, 25, None);
-                self.install_outside_mouse_hook();
-            } else {
-                let _ = KillTimer(self.hwnd, TIMER_CLICK_OUTSIDE);
-                if self.state.settings_mgr.settings.hide_on_deactivate {
-                    self.install_outside_mouse_hook();
-                } else {
-                    self.uninstall_outside_mouse_hook();
-                }
-            }
+            let _ = SetTimer(self.hwnd, TIMER_CLICK_OUTSIDE, 25, None);
+            self.install_outside_mouse_hook();
             if want_auto_focus {
                 self.activate_for_input();
             } else if arm_kb_nav && !open_settings {
@@ -2953,20 +2320,7 @@ impl WindowHost {
         }
 
         let anim_enabled = animate && self.state.settings_mgr.settings.enable_window_animations;
-        if anim_enabled && self.is_sidebar_mode() {
-            let (_, off_x, target_x, y, _w, _h) = self.compute_target_geometry();
-            let cur_x = get_window_rect(self.hwnd).map(|r| r.left).unwrap_or(target_x);
-            self.window_anim = Some(WindowAnim::SidebarSlide {
-                start_x: cur_x,
-                target_x: off_x,
-                y,
-                started_at: Instant::now(),
-                duration_ms: 115.0,
-                hide_on_finish: true,
-            });
-            start_vsync_anim_pacer(self.hwnd);
-            self.visible = false;
-        } else if anim_enabled && !self.is_sidebar_mode() && self.layered.is_some() {
+        if anim_enabled && self.layered.is_some() {
             if let Some(wr) = get_window_rect(self.hwnd) {
                 let drop_px = (6.0 * self.dpi_scale).round() as i32;
                 self.window_anim = Some(WindowAnim::PopoverFade {
@@ -2997,9 +2351,6 @@ impl WindowHost {
         self.uninstall_noactivate_kb_hook();
         self.ensure_noactivate_style();
         self.visible = false;
-        self.last_hide_at = Instant::now();
-        self.outside_hover_ticks = 0;
-        self.mouse_entered_after_show = false;
         unsafe {
             let _ = KillTimer(self.hwnd, TIMER_CLICK_OUTSIDE);
             let _ = ShowWindow(self.hwnd, SW_HIDE);
@@ -3014,26 +2365,6 @@ impl WindowHost {
             return;
         };
         match anim {
-            WindowAnim::SidebarSlide {
-                target_x,
-                y,
-                hide_on_finish: false,
-                ..
-            } => {
-                self.window_anim = None;
-                stop_vsync_anim_pacer();
-                unsafe {
-                    let _ = SetWindowPos(
-                        self.hwnd,
-                        HWND_TOPMOST,
-                        target_x,
-                        y,
-                        0,
-                        0,
-                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-                    );
-                }
-            }
             WindowAnim::PopoverFade {
                 x,
                 target_y,
@@ -3047,64 +2378,18 @@ impl WindowHost {
                     let _ = surf.present_at(self.hwnd, Some(POINT { x, y: target_y }), target_alpha);
                 }
             }
-            _ => {}
         }
     }
 
-    /// Minimizes Centered mode cleanly onto the Windows Taskbar (keeps the Taskbar icon alive,
-    /// NEVER retracts to the system tray). When `activate_next` is false (e.g. clicking outside onto
-    /// another app), uses `SW_SHOWMINNOACTIVE` so focus of the user's clicked window is never disturbed.
-    fn minimize_centered_to_taskbar(&mut self, activate_next: bool) {
-        if !self.is_centered_mode() || !self.visible {
-            return;
-        }
-        self.snap_open_anim_if_active();
-        self.cancel_recording_hotkey();
-        self.cancel_hover_preview();
-        self.state.focused = FocusedField::None;
-        self.state.dragging_slider = None;
-        self.hover_pt = None;
-        self.uninstall_outside_mouse_hook();
-        self.uninstall_noactivate_kb_hook();
-        self.ensure_noactivate_style();
-        unsafe {
-            let _ = KillTimer(self.hwnd, TIMER_MEM_REFRESH);
-            let _ = KillTimer(self.hwnd, TIMER_CLICK_OUTSIDE);
-            let _ = SetTimer(self.hwnd, TIMER_IDLE_TRIM, 5000, None);
-        }
-        let prev_modal = self.in_modal_dialog;
-        self.in_modal_dialog = true;
-        unsafe {
-            let cmd = if activate_next {
-                SW_MINIMIZE
-            } else {
-                SW_SHOWMINNOACTIVE
-            };
-            let _ = ShowWindow(self.hwnd, cmd);
-        }
-        self.in_modal_dialog = prev_modal;
-    }
-
-    /// Context-aware soft dismiss: hides Sidebar & Cursor popovers cleanly to tray, while keeping
-    /// Centered mode saved as a minimized window on the Windows Taskbar instead of retracting to tray.
+    /// Soft dismiss: hides the Cursor popover cleanly back to the tray.
     fn dismiss_window(&mut self, animate: bool) {
-        if self.is_centered_mode() {
-            self.minimize_centered_to_taskbar(false);
-        } else {
-            self.hide_window(animate);
-        }
+        self.hide_window(animate);
     }
 
     fn toggle_window(&mut self, from_hotkey: bool) {
         let iconic = unsafe { IsIconic(self.hwnd).as_bool() };
-        if !self.is_centered_mode() {
-            if self.visible && !iconic {
-                self.hide_window(true);
-            } else {
-                self.show_window_ex(false, from_hotkey);
-            }
-        } else if self.visible && !iconic && is_window_above_foreground(self.hwnd) {
-            self.minimize_centered_to_taskbar(false);
+        if self.visible && !iconic {
+            self.hide_window(true);
         } else {
             self.show_window_ex(false, from_hotkey);
         }
@@ -3116,37 +2401,6 @@ impl WindowHost {
             return;
         };
         match anim {
-            WindowAnim::SidebarSlide {
-                start_x,
-                target_x,
-                y,
-                started_at,
-                duration_ms,
-                hide_on_finish,
-            } => {
-                let t = (started_at.elapsed().as_secs_f32() * 1000.0 / duration_ms).clamp(0.0, 1.0);
-                let eased = 1.0 - (1.0 - t).powi(3);
-                let cur_x = start_x + ((target_x - start_x) as f32 * eased).round() as i32;
-                unsafe {
-                    let _ = SetWindowPos(
-                        self.hwnd,
-                        HWND_TOPMOST,
-                        cur_x,
-                        y,
-                        0,
-                        0,
-                        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-                    );
-                }
-                if t >= 1.0 {
-                    if hide_on_finish {
-                        self.finish_hide_cleanup();
-                    } else {
-                        self.window_anim = None;
-                        stop_vsync_anim_pacer();
-                    }
-                }
-            }
             WindowAnim::PopoverFade {
                 x,
                 start_y,
@@ -3192,11 +2446,8 @@ impl WindowHost {
         {
             return;
         }
-        let should_auto_hide = if self.is_centered_mode() {
-            self.state.settings_mgr.settings.hide_on_deactivate
-        } else {
-            !self.state.is_pinned && self.state.overlay == ActiveOverlay::None
-        };
+        let should_auto_hide =
+            !self.state.is_pinned && self.state.overlay == ActiveOverlay::None;
         if !should_auto_hide {
             return;
         }
@@ -3215,112 +2466,6 @@ impl WindowHost {
             let inside = pt.x >= wr.left && pt.x <= wr.right && pt.y >= wr.top && pt.y <= wr.bottom;
             if !inside {
                 self.dismiss_window(true);
-            }
-        }
-    }
-
-    fn poll_edge_wake(&mut self) {
-        // Edge-hover wake & edge mouse-away retract ONLY apply to Sidebar mode — ZERO accidental triggers in Cursor or Centered!
-        if !self.is_sidebar_mode()
-            || self.in_modal_dialog
-            || self.state.dragging_slider.is_some()
-            || self.drag_candidate.is_some()
-            || self.state.card_reorder.is_some()
-        {
-            self.edge_dwell_ticks = 0;
-            self.outside_hover_ticks = 0;
-            return;
-        }
-        let s = self.state.settings_mgr.settings.clone();
-        let Some(pt) = get_cursor_pos() else {
-            return;
-        };
-        let is_auto = s.dock_edge.eq_ignore_ascii_case("Auto");
-        let cfg_left = s.dock_edge.eq_ignore_ascii_case("Left");
-
-        // Scenario 1: Hidden -> monitor screen edge hot-zone to slide out
-        if !self.visible {
-            self.outside_hover_ticks = 0;
-            if self.last_hide_at.elapsed().as_millis() < 350 || s.is_manual_dnd_mode {
-                self.edge_dwell_ticks = 0;
-                return;
-            }
-            let mon = get_target_monitor_bounds(&s.monitor_strategy);
-            let in_y = pt.y >= mon.work_rect.top + 24 && pt.y <= mon.work_rect.bottom - 24;
-            let at_left = pt.x <= mon.monitor_rect.left + 6 && pt.x >= mon.monitor_rect.left - 2;
-            let at_right = pt.x >= mon.monitor_rect.right - 6 && pt.x <= mon.monitor_rect.right + 2;
-            let triggered_side = if is_auto {
-                if at_left {
-                    Some(true)
-                } else if at_right {
-                    Some(false)
-                } else {
-                    None
-                }
-            } else if cfg_left {
-                if at_left { Some(true) } else { None }
-            } else if at_right {
-                Some(false)
-            } else {
-                None
-            };
-
-            if in_y {
-                if let Some(side_left) = triggered_side {
-                    self.edge_dwell_ticks = self.edge_dwell_ticks.saturating_add(1);
-                    if self.edge_dwell_ticks >= 2 {
-                        self.edge_dwell_ticks = 0;
-                        if s.enable_fullscreen_dnd && is_foreground_fullscreen_or_game() {
-                            return;
-                        }
-                        self.active_dock_left = side_left;
-                        self.show_window(false);
-                        // Cursor is already on the sidebar edge -> enable instant mouse-away retract!
-                        self.mouse_entered_after_show = true;
-                    }
-                    return;
-                }
-            }
-            self.edge_dwell_ticks = 0;
-            return;
-        }
-
-        // Scenario 2 (matches v3.9.0 SidebarWindow.xaml.cs, works 100% even over Admin/UIPI windows!):
-        // When Sidebar is visible & unpinned, retract automatically once cursor moves away from the drawer!
-        self.edge_dwell_ticks = 0;
-        if self.state.is_pinned
-            || self.state.drag_drop_hover
-            || self.state.sidebar_view == SidebarView::Settings
-            || self.state.sidebar_view == SidebarView::Hotkeys
-            || self.state.overlay != ActiveOverlay::None
-            || self.shown_at.elapsed().as_millis() < 260
-        {
-            self.outside_hover_ticks = 0;
-            return;
-        }
-        if let Some(wr) = get_window_rect(self.hwnd) {
-            let inside = pt.x >= wr.left && pt.x <= wr.right && pt.y >= wr.top && pt.y <= wr.bottom;
-            if inside {
-                self.mouse_entered_after_show = true;
-                self.outside_hover_ticks = 0;
-            } else {
-                let x_outside = if self.active_dock_left {
-                    pt.x > wr.right + 28
-                } else {
-                    pt.x < wr.left - 28
-                };
-                let y_outside = pt.y < wr.top - 28 || pt.y > wr.bottom + 28;
-                let moved_outside = x_outside || y_outside;
-                if self.mouse_entered_after_show && moved_outside {
-                    self.outside_hover_ticks = self.outside_hover_ticks.saturating_add(1);
-                    if self.outside_hover_ticks >= 7 {
-                        // ~350ms outside drawer -> smooth auto-hide!
-                        self.outside_hover_ticks = 0;
-                        self.hide_window(true);
-                    }
-                } else {
-                    self.outside_hover_ticks = 0;
-                }
             }
         }
     }
@@ -3363,13 +2508,6 @@ impl WindowHost {
             .state
             .db
             .prune_old_items_and_orphan_images(s.max_history_count);
-
-        // Broadcast to LAN encrypted peers if active & text
-        if !item.is_image() && !item.is_file() {
-            if let Some(ref srv) = self.state.lan_server {
-                srv.broadcast_text(&item.content);
-            }
-        }
 
         // Background WinRT offline OCR for newly captured screenshots
         if item.is_image() && !item.full_image_path.is_empty() {
@@ -3501,9 +2639,14 @@ impl WindowHost {
             return Some(None);
         }
         self.in_modal_dialog = true;
+        let dialog_theme = if system_uses_light_theme() {
+            "Light"
+        } else {
+            "Dark"
+        };
         let res = show_template_input_dialog(
             &prompts,
-            &self.state.settings_mgr.settings.theme_mode,
+            dialog_theme,
             &self.state.settings_mgr.settings.language,
         );
         self.in_modal_dialog = false;
@@ -3547,7 +2690,7 @@ impl WindowHost {
         let target = self.state.target_hwnd;
         let settings = self.state.settings_mgr.settings.clone();
         let guard = self.state.clip_guard.clone();
-        let keep_open = !self.is_centered_mode() && self.state.is_pinned;
+        let keep_open = self.state.is_pinned;
 
         let ok = paste_item_to_target(
             item,
@@ -3694,42 +2837,6 @@ impl WindowHost {
         self.invalidate();
     }
 
-    fn toggle_lan_server(&mut self) {
-        if self.state.lan_server.is_some() {
-            if self.state.overlay == ActiveOverlay::LanSync {
-                self.state.overlay = ActiveOverlay::None;
-            } else {
-                self.state.overlay = ActiveOverlay::LanSync;
-            }
-            self.invalidate();
-            return;
-        }
-        let ip = get_best_lan_ip();
-        let db = self.state.db.clone();
-        let auto_mask = self.state.settings_mgr.settings.auto_mask_sensitive_data;
-        let q = self.lan_queue.clone();
-        let hwnd_raw = self.hwnd.0 as isize;
-        let cb: Arc<dyn Fn(LanEvent) + Send + Sync> = Arc::new(move |ev| {
-            q.lock().unwrap().push(ev);
-            unsafe {
-                let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_APP_LAN_EVENT, WPARAM(0), LPARAM(0));
-            }
-        });
-        match LanSyncServer::start(db, ip, DEFAULT_HTTP_PORT, auto_mask, cb) {
-            Ok(srv) => {
-                let url = srv.pairing_url();
-                self.state.lan_qr = Some(encode_to_matrix(&url));
-                self.state.lan_status = url;
-                self.state.lan_server = Some(srv);
-                self.state.overlay = ActiveOverlay::LanSync;
-            }
-            Err(e) => {
-                self.state.set_toast(format!("LAN Error: {e}"));
-            }
-        }
-        self.invalidate();
-    }
-
     fn handle_slider_at(&mut self, action: &UiAction, px_dip: f32) {
         let track = self.state.slider_track_rect;
         if track.w <= 1.0 {
@@ -3750,13 +2857,6 @@ impl WindowHost {
                     }
                 } else {
                     self.invalidate();
-                }
-            }
-            UiAction::SliderSidebarHeight => {
-                let pct = (45.0 + ratio * 55.0).round().clamp(45.0, 100.0) as i32;
-                if pct != self.state.settings_mgr.settings.sidebar_height_percent {
-                    self.state.settings_mgr.settings.sidebar_height_percent = pct;
-                    self.apply_sidebar_geometry_live();
                 }
             }
             UiAction::SliderFontSize => {
@@ -3904,49 +3004,25 @@ impl WindowHost {
                 self.cancel_recording_hotkey();
                 self.state.settings_scroll_y = 0.0;
                 self.state.focused = FocusedField::None;
-                if self.uses_compact_layout() {
-                    self.state.sidebar_view = SidebarView::Settings;
-                } else {
-                    self.state.overlay = if self.state.overlay == ActiveOverlay::CenteredSettings
-                        || self.state.overlay == ActiveOverlay::CenteredHotkeys
-                    {
-                        ActiveOverlay::None
-                    } else {
-                        ActiveOverlay::CenteredSettings
-                    };
-                }
+                self.state.sidebar_view = SidebarView::Settings;
             }
             UiAction::CloseSettings => {
                 self.cancel_recording_hotkey();
                 self.state.settings_search_input.clear();
                 self.state.settings_scroll_y = 0.0;
-                if self.uses_compact_layout() {
-                    self.state.sidebar_view = SidebarView::Clipboard;
-                } else if self.state.overlay == ActiveOverlay::CenteredSettings
-                    || self.state.overlay == ActiveOverlay::CenteredHotkeys
-                {
-                    self.state.overlay = ActiveOverlay::None;
-                }
+                self.state.sidebar_view = SidebarView::Clipboard;
                 self.state.focused = FocusedField::None;
             }
             UiAction::OpenHotkeysView => {
                 self.cancel_recording_hotkey();
                 self.state.hotkeys_scroll_y = 0.0;
                 self.state.focused = FocusedField::None;
-                if self.uses_compact_layout() {
-                    self.state.sidebar_view = SidebarView::Hotkeys;
-                } else {
-                    self.state.overlay = ActiveOverlay::CenteredHotkeys;
-                }
+                self.state.sidebar_view = SidebarView::Hotkeys;
             }
             UiAction::CloseHotkeysView => {
                 self.cancel_recording_hotkey();
                 self.state.focused = FocusedField::None;
-                if self.uses_compact_layout() {
-                    self.state.sidebar_view = SidebarView::Settings;
-                } else {
-                    self.state.overlay = ActiveOverlay::CenteredSettings;
-                }
+                self.state.sidebar_view = SidebarView::Settings;
             }
             UiAction::StartRecordHotkey(hk_act) => {
                 self.start_recording_hotkey(hk_act);
@@ -3973,25 +3049,7 @@ impl WindowHost {
                     self.uninstall_noactivate_kb_hook();
                 }
             }
-            UiAction::ToggleLanOverlay => self.toggle_lan_server(),
-            UiAction::QuickToggleTheme => {
-                let next = if is_light_theme(&self.state.settings_mgr.settings.theme_mode) {
-                    "Dark"
-                } else {
-                    "Light"
-                };
-                self.state.settings_mgr.settings.theme_mode = next.to_string();
-                let _ = self.state.settings_mgr.save();
-                self.apply_visual_chrome();
-            }
-            UiAction::MinimizeWindow => {
-                if self.is_centered_mode() {
-                    self.minimize_centered_to_taskbar(true);
-                    return;
-                } else {
-                    self.hide_window(false);
-                }
-            }
+            UiAction::MinimizeWindow => self.hide_window(false),
             UiAction::CloseWindow => {
                 let ca = &self.state.settings_mgr.settings.close_action;
                 if ca.eq_ignore_ascii_case("Exit") || ca.eq_ignore_ascii_case("ExitApp") {
@@ -4101,7 +3159,7 @@ impl WindowHost {
                     let target = self.state.target_hwnd;
                     let settings = self.state.settings_mgr.settings.clone();
                     let guard = self.state.clip_guard.clone();
-                    let keep_open = !self.is_centered_mode() && self.state.is_pinned;
+                    let keep_open = self.state.is_pinned;
                     let (ok, as_files) = paste_multiple_items_to_target(
                         &items,
                         target,
@@ -4332,41 +3390,8 @@ impl WindowHost {
                 self.state.reload_all();
             }
             UiAction::SliderOpacity
-            | UiAction::SliderSidebarHeight
             | UiAction::SliderFontSize => {
                 self.handle_slider_at(&action, click_x);
-            }
-            UiAction::SetWindowMode(mode) => {
-                if !self.state.settings_mgr.settings.window_mode.eq_ignore_ascii_case(mode) {
-                    self.cancel_recording_hotkey();
-                    self.state.settings_mgr.settings.window_mode = mode.to_string();
-                    let _ = self.state.settings_mgr.save();
-                    self.state.overlay = ActiveOverlay::None;
-                    self.state.sidebar_view = SidebarView::Clipboard;
-                    self.sync_window_mode_styles(true);
-                    return;
-                }
-            }
-            UiAction::SetCursorPanelStyle(style) => {
-                if !self
-                    .state
-                    .settings_mgr
-                    .settings
-                    .cursor_panel_style
-                    .eq_ignore_ascii_case(style)
-                {
-                    self.apply_cursor_panel_style_live(style);
-                    return;
-                }
-            }
-            UiAction::ToggleCursorPanelStyle => {
-                let next = if self.state.settings_mgr.settings.cursor_uses_wide() {
-                    "Compact"
-                } else {
-                    "Wide"
-                };
-                self.apply_cursor_panel_style_live(next);
-                return;
             }
             UiAction::SetCursorAnchor(anchor) => {
                 self.state.settings_mgr.settings.cursor_anchor = anchor.to_string();
@@ -4411,27 +3436,9 @@ impl WindowHost {
                 let _ = self.state.settings_mgr.save();
                 self.update_tray_tooltip();
             }
-            UiAction::SetDockEdge(edge) => {
-                self.state.settings_mgr.settings.dock_edge = edge.to_string();
-                let _ = self.state.settings_mgr.save();
-                let strat = self.state.settings_mgr.settings.monitor_strategy.clone();
-                let mon = get_target_monitor_bounds(&strat);
-                self.resolve_dock_left_for_cursor(&mon);
-                self.apply_sidebar_geometry_live();
-            }
             UiAction::SetMonitorStrategy(strat) => {
                 self.state.settings_mgr.settings.monitor_strategy = strat.to_string();
                 let _ = self.state.settings_mgr.save();
-            }
-            UiAction::SetSidebarHeight(pct) => {
-                self.state.settings_mgr.settings.sidebar_height_percent = pct.clamp(45, 100);
-                let _ = self.state.settings_mgr.save();
-                self.apply_sidebar_geometry_live();
-            }
-            UiAction::SetSidebarVerticalAlign(align) => {
-                self.state.settings_mgr.settings.sidebar_vertical_align = align.to_string();
-                let _ = self.state.settings_mgr.save();
-                self.apply_sidebar_geometry_live();
             }
             UiAction::SetFontSizePercent(pct) => {
                 let clamped = pct.clamp(85, 140);
@@ -4457,24 +3464,6 @@ impl WindowHost {
                 if set_start_with_windows(next) {
                     self.state.settings_mgr.settings.start_with_windows = next;
                     let _ = self.state.settings_mgr.save();
-                }
-            }
-            UiAction::SetTheme(theme) => {
-                self.state.settings_mgr.settings.theme_mode = theme.to_string();
-                let _ = self.state.settings_mgr.save();
-                self.apply_visual_chrome();
-            }
-            UiAction::BrowseWallpaper => {
-                self.in_modal_dialog = true;
-                let picked = pick_open_file(self.hwnd, "Images", "*.png;*.jpg;*.jpeg;*.webp;*.bmp");
-                self.in_modal_dialog = false;
-                if let Some(p) = picked {
-                    self.state.settings_mgr.settings.custom_background_image_path =
-                        p.to_string_lossy().into_owned();
-                    self.state.settings_mgr.settings.theme_mode = "Custom".to_string();
-                    let _ = self.state.settings_mgr.save();
-                    self.thumbs.clear();
-                    self.apply_visual_chrome();
                 }
             }
             UiAction::SetBackdrop(mat) => {
@@ -4536,13 +3525,6 @@ impl WindowHost {
                 let next = !self.state.settings_mgr.settings.hide_on_deactivate;
                 self.state.settings_mgr.settings.hide_on_deactivate = next;
                 let _ = self.state.settings_mgr.save();
-                if self.is_centered_mode() && self.visible {
-                    if next {
-                        self.install_outside_mouse_hook();
-                    } else {
-                        self.uninstall_outside_mouse_hook();
-                    }
-                }
             }
             UiAction::ToggleFollowAppDir => {
                 let next = !self.state.settings_mgr.settings.follow_app_directory;
@@ -4574,7 +3556,6 @@ impl WindowHost {
                 if missing <= 0 {
                     self.state.set_toast(tr(&lang, "BackfillOcrNone"));
                 } else {
-                    self.state.ocr_backfill_cancel.store(false, Ordering::SeqCst);
                     self.state.ocr_backfill_progress = Some((0, missing as usize));
                     let db_c = self.state.db.clone();
                     let cancel = self.state.ocr_backfill_cancel.clone();
@@ -4664,25 +3645,9 @@ impl WindowHost {
                 self.request_exit();
                 return;
             }
-            UiAction::LanCopyUrl => {
-                if let Some(ref srv) = self.state.lan_server {
-                    let url = srv.pairing_url();
-                    self.state.clip_guard.suppress_internal(1200);
-                    if set_clipboard_text(&url) {
-                        self.state.set_toast(tr(&lang, "ToastCopied"));
-                    }
-                }
-            }
-            UiAction::LanHideOverlay | UiAction::OverlayCancel => {
+            UiAction::OverlayCancel => {
                 self.state.overlay = ActiveOverlay::None;
                 self.state.focused = FocusedField::None;
-            }
-            UiAction::LanStopService => {
-                if let Some(mut srv) = self.state.lan_server.take() {
-                    srv.stop();
-                }
-                self.state.lan_qr = None;
-                self.state.overlay = ActiveOverlay::None;
             }
             UiAction::AddTagSave => {
                 let name = self.state.add_tag_name.text.trim().to_string();
@@ -4769,9 +3734,6 @@ impl WindowHost {
 
     fn request_exit(&mut self) {
         self.state.ocr_backfill_cancel.store(true, Ordering::SeqCst);
-        if let Some(mut srv) = self.state.lan_server.take() {
-            srv.stop();
-        }
         self.tray = None;
         unsafe {
             let _ = DestroyWindow(self.hwnd);
@@ -4846,13 +3808,12 @@ impl WindowHost {
 
         let dip_w = px_w as f32 / self.dpi_scale;
         let dip_h = px_h as f32 / self.dpi_scale;
-        let use_compact = self.uses_compact_layout();
         let use_layered = self.uses_layered_surface();
 
         if use_layered {
             // TRUE per-pixel 32bpp premultiplied alpha via UpdateLayeredWindow(ULW_ALPHA):
-            // Renders Sidebar, Centered & Cursor modes with background-only transparency while keeping
-            // foreground text, icons & images 100% opaque (alpha=255), plus 120FPS hardware master-alpha animations!
+            // Renders the Compact Cursor popover with background-only transparency while keeping
+            // foreground text, icons & images 100% opaque (alpha=255).
             if self.layered.is_none() {
                 self.layered = LayeredSurface::new(gfx, px_w, px_h).ok();
             }
@@ -4867,11 +3828,7 @@ impl WindowHost {
                     let state = &mut self.state;
                     let res = surf
                         .render_only(gfx, &mut self.thumbs, self.dpi_scale, |canvas| {
-                            if use_compact {
-                                render_sidebar(canvas, state, dip_w, dip_h, hover);
-                            } else {
-                                render_centered(canvas, state, dip_w, dip_h, hover);
-                            }
+                            render_sidebar(canvas, state, dip_w, dip_h, hover);
                         })
                         .and_then(|_| surf.present_at(self.hwnd, pos_override, master_alpha));
                     if res.is_ok() {
@@ -4888,45 +3845,6 @@ impl WindowHost {
             }
             return;
         }
-
-        if self.rt.is_none() {
-            self.rt = gfx
-                .create_hwnd_target(self.hwnd, px_w, px_h, 96.0 * self.dpi_scale)
-                .ok();
-        }
-        let Some(rt) = self.rt.clone() else { return };
-
-        unsafe {
-            // ALWAYS guarantee RT pixel buffer size & DPI match the live client rect and dpi_scale!
-            let cur_sz = rt.GetPixelSize();
-            if cur_sz.width != px_w || cur_sz.height != px_h {
-                let _ = rt.Resize(&D2D_SIZE_U {
-                    width: px_w,
-                    height: px_h,
-                });
-            }
-            let target_dpi = 96.0 * self.dpi_scale;
-            rt.SetDpi(target_dpi, target_dpi);
-            let rt_dip = rt.GetSize();
-
-            rt.BeginDraw();
-            {
-                let base: &windows::Win32::Graphics::Direct2D::ID2D1RenderTarget = &rt;
-                let mut canvas = crate::gfx::Canvas::new(gfx, base, &mut self.thumbs);
-                render_sidebar(
-                    &mut canvas,
-                    &mut self.state,
-                    rt_dip.width,
-                    rt_dip.height,
-                    self.hover_pt,
-                );
-            }
-            if rt.EndDraw(None, None).is_err() {
-                self.thumbs.clear();
-                self.rt = None;
-            }
-        }
-        self.sync_hover_preview();
     }
 }
 
@@ -4966,18 +3884,7 @@ unsafe extern "system" fn main_wnd_proc(
                     let edge = (8.0 * h.dpi_scale).round().max(7.0) as i32;
                     let corner = (15.0 * h.dpi_scale).round().max(13.0) as i32;
 
-                    if h.is_sidebar_mode() {
-                        if h.active_dock_left {
-                            if wr.right - sx <= edge && sx <= wr.right {
-                                return LRESULT(HTRIGHT as isize);
-                            }
-                        } else if sx - wr.left <= edge && sx >= wr.left {
-                            return LRESULT(HTLEFT as isize);
-                        }
-                        return LRESULT(HTCLIENT as isize);
-                    }
-
-                    // Centered & Cursor modes: full 4-edge + 4-corner native Win32 resize
+                    // Compact popover: full 4-edge + 4-corner native Win32 resize
                     let on_l = sx - wr.left <= edge;
                     let on_r = wr.right - sx <= edge;
                     let on_t = sy - wr.top <= edge;
@@ -5099,38 +4006,9 @@ unsafe extern "system" fn main_wnd_proc(
             if let Some(h) = get_host(hwnd) {
                 if lparam.0 != 0 {
                     let rect = &mut *(lparam.0 as *mut RECT);
-                    let (min_w, max_w, _min_h, _max_h) = h.resize_dip_limits();
-                    if h.is_sidebar_mode() {
-                        if let Some(start) = h.sizemove_start_rect {
-                            let min_px_w = (min_w as f32 * h.dpi_scale).round() as i32;
-                            let max_px_w = (max_w as f32 * h.dpi_scale).round() as i32;
-                            rect.top = start.top;
-                            rect.bottom = start.bottom;
-                            if h.active_dock_left {
-                                rect.left = start.left;
-                                rect.right =
-                                    rect.right.clamp(start.left + min_px_w, start.left + max_px_w);
-                            } else {
-                                rect.right = start.right;
-                                rect.left =
-                                    rect.left.clamp(start.right - max_px_w, start.right - min_px_w);
-                            }
-                        }
-                    }
                     let dip_w = ((rect.right - rect.left) as f32 / h.dpi_scale).round() as i32;
                     let dip_h = ((rect.bottom - rect.top) as f32 / h.dpi_scale).round() as i32;
-                    let cols = if h.uses_wide_layout() {
-                        Some(if dip_w < 540 {
-                            1
-                        } else if dip_w >= 960 {
-                            3
-                        } else {
-                            2
-                        })
-                    } else {
-                        None
-                    };
-                    h.state.set_resize_badge(dip_w, dip_h, cols);
+                    h.state.set_resize_badge(dip_w, dip_h, None);
                     return LRESULT(1);
                 }
             }
@@ -5194,11 +4072,7 @@ unsafe extern "system" fn main_wnd_proc(
                         rt.SetDpi(d, d);
                     }
                     if h.visible && h.window_anim.is_none() {
-                        let z = if h.is_centered_mode() {
-                            HWND_NOTOPMOST
-                        } else {
-                            HWND_TOPMOST
-                        };
+                        let z = HWND_TOPMOST;
                         if (h.sizemove_start_rect.is_some() || h.active_window_move.is_some())
                             && lparam.0 != 0
                         {
@@ -5226,6 +4100,20 @@ unsafe extern "system" fn main_wnd_proc(
                 }
             }
             LRESULT(0)
+        }
+        WM_SETTINGCHANGE | WM_THEMECHANGED => {
+            // Windows light/dark switch (Settings app, theme change): re-apply the visual chrome
+            // and repaint the live popover so it flips instantly without a restart.
+            if let Some(h) = get_host(hwnd) {
+                h.apply_visual_chrome();
+                if h.visible {
+                    h.paint();
+                    unsafe {
+                        let _ = ValidateRect(hwnd, None);
+                    }
+                }
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
         }
         WM_SIZE => {
             if wparam.0 == SIZE_MINIMIZED as usize {
@@ -5338,7 +4226,6 @@ unsafe extern "system" fn main_wnd_proc(
         WM_TIMER => {
             if let Some(h) = get_host(hwnd) {
                 match wparam.0 {
-                    TIMER_EDGE_POLL => h.poll_edge_wake(),
                     TIMER_MEM_REFRESH => {
                         if h.visible && h.window_anim.is_none() {
                             h.state.memory_text = get_formatted_memory_usage();
@@ -5387,12 +4274,9 @@ unsafe extern "system" fn main_wnd_proc(
             if let Some(h) = get_host(hwnd) {
                 let active_state = (wparam.0 & 0xFFFF) as u32;
                 if active_state != WA_INACTIVE {
-                    if h.is_centered_mode() && h.visible {
+                    if h.visible {
                         let _ = KillTimer(hwnd, TIMER_IDLE_TRIM);
                         let _ = SetTimer(hwnd, TIMER_MEM_REFRESH, 2000, None);
-                        if h.state.settings_mgr.settings.hide_on_deactivate {
-                            h.install_outside_mouse_hook();
-                        }
                         h.shown_at = Instant::now();
                         h.state.memory_text = get_formatted_memory_usage();
                         if h.db_dirty {
@@ -5403,37 +4287,14 @@ unsafe extern "system" fn main_wnd_proc(
                     }
                 } else if h.visible && !h.in_modal_dialog {
                     h.ensure_noactivate_style();
-                    if !h.is_centered_mode() {
-                        if !h.state.is_pinned
-                            && h.state.overlay == ActiveOverlay::None
-                            && h.shown_at.elapsed().as_millis() >= 180
-                        {
-                            h.hide_window(true);
-                        }
-                    } else {
-                        // In Win32 WM_ACTIVATE(WA_INACTIVE), lParam is NULL when switching to another process
-                        // (including Explorer Taskbar); fall back to GetForegroundWindow() to detect Taskbar clicks!
-                        let other_hwnd = HWND(lparam.0 as *mut _);
-                        let fg_hwnd = if !other_hwnd.0.is_null() {
-                            other_hwnd
-                        } else {
-                            GetForegroundWindow()
-                        };
-                        let iconic = IsIconic(hwnd).as_bool();
-                        let has_overlay = h.state.overlay != ActiveOverlay::None;
-                        // In Centered mode, clicking outside with HideOnDeactivate ON minimizes cleanly to the
-                        // Windows Taskbar (SW_SHOWMINNOACTIVE) instead of retracting to the system tray!
-                        if h.state.settings_mgr.settings.hide_on_deactivate
-                            && !iconic
-                            && !has_overlay
-                            && !is_taskbar_window(fg_hwnd)
-                            && h.shown_at.elapsed().as_millis() >= 350
-                        {
-                            h.minimize_centered_to_taskbar(false);
-                        }
+                    if !h.state.is_pinned
+                        && h.state.overlay == ActiveOverlay::None
+                        && h.shown_at.elapsed().as_millis() >= 180
+                    {
+                        h.hide_window(true);
                     }
                 }
-            }
+                }
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
@@ -5652,7 +4513,6 @@ unsafe extern "system" fn main_wnd_proc(
                     }
                     match act {
                         UiAction::SliderOpacity
-                        | UiAction::SliderSidebarHeight
                         | UiAction::SliderFontSize => {
                             h.state.dragging_slider = Some(act.clone());
                             h.state.slider_track_rect = zrect;
@@ -5700,9 +4560,7 @@ unsafe extern "system" fn main_wnd_proc(
                         UiAction::FocusField(FocusedField::None) => {
                             h.state.focused = FocusedField::None;
                             h.ensure_noactivate_style();
-                            if !h.is_sidebar_mode() {
-                                h.start_window_move(false, (raw_x, raw_y));
-                            }
+                            h.start_window_move(false, (raw_x, raw_y));
                             h.invalidate();
                             return LRESULT(0);
                         }
@@ -5739,9 +4597,7 @@ unsafe extern "system" fn main_wnd_proc(
                     h.cancel_recording_hotkey();
                     h.state.focused = FocusedField::None;
                     h.ensure_noactivate_style();
-                    if !h.is_sidebar_mode() {
-                        h.start_window_move(false, (raw_x, raw_y));
-                    }
+                    h.start_window_move(false, (raw_x, raw_y));
                     h.invalidate();
                 }
             }
@@ -5777,7 +4633,6 @@ unsafe extern "system" fn main_wnd_proc(
                 if let Some(sl) = h.state.dragging_slider.take() {
                     let _ = ReleaseCapture();
                     if sl == UiAction::SliderOpacity
-                        || sl == UiAction::SliderSidebarHeight
                         || sl == UiAction::SliderFontSize
                     {
                         let _ = h.state.settings_mgr.save();
@@ -5924,12 +4779,8 @@ unsafe extern "system" fn main_wnd_proc(
                     h.invalidate();
                     return LRESULT(0);
                 }
-                let in_hotkeys = (h.uses_compact_layout()
-                    && h.state.sidebar_view == SidebarView::Hotkeys)
-                    || h.state.overlay == ActiveOverlay::CenteredHotkeys;
-                let in_settings = (h.uses_compact_layout()
-                    && h.state.sidebar_view == SidebarView::Settings)
-                    || h.state.overlay == ActiveOverlay::CenteredSettings;
+                let in_hotkeys = h.state.sidebar_view == SidebarView::Hotkeys;
+                let in_settings = h.state.sidebar_view == SidebarView::Settings;
                 if in_hotkeys {
                     h.state.hotkeys_scroll_y = (h.state.hotkeys_scroll_y + step)
                         .clamp(0.0, h.state.hotkeys_max_scroll);
@@ -5938,7 +4789,7 @@ unsafe extern "system" fn main_wnd_proc(
                         .clamp(0.0, h.state.settings_max_scroll);
                 } else if let Some((_, py)) = h.hover_pt {
                     // Horizontal scroll pills row when wheeling over y in [88..118]
-                    if h.uses_compact_layout() && (88.0..=120.0).contains(&py) {
+                    if (88.0..=120.0).contains(&py) {
                         h.state.pills_scroll_x = (h.state.pills_scroll_x + step).clamp(0.0, 320.0);
                     } else {
                         h.state.list_scroll_y =
@@ -5993,28 +4844,19 @@ unsafe extern "system" fn main_wnd_proc(
                         return LRESULT(0);
                     }
                     h.cancel_hover_preview();
-                    let in_settings = (h.uses_compact_layout()
-                        && h.state.sidebar_view == SidebarView::Settings)
-                        || h.state.overlay == ActiveOverlay::CenteredSettings;
+                    let in_settings = h.state.sidebar_view == SidebarView::Settings;
                     if in_settings && !h.state.settings_search_input.text.is_empty() {
                         h.dispatch_action(UiAction::ClearSettingsSearch, 0.0);
                         return LRESULT(0);
                     }
-                    if h.state.overlay == ActiveOverlay::CenteredHotkeys {
-                        h.state.overlay = ActiveOverlay::CenteredSettings;
-                        h.invalidate();
-                    } else if h.state.overlay != ActiveOverlay::None {
+                    if h.state.overlay != ActiveOverlay::None {
                         h.state.overlay = ActiveOverlay::None;
                         h.state.focused = FocusedField::None;
                         h.invalidate();
-                    } else if h.uses_compact_layout()
-                        && h.state.sidebar_view == SidebarView::Hotkeys
-                    {
+                    } else if h.state.sidebar_view == SidebarView::Hotkeys {
                         h.state.sidebar_view = SidebarView::Settings;
                         h.invalidate();
-                    } else if h.uses_compact_layout()
-                        && h.state.sidebar_view == SidebarView::Settings
-                    {
+                    } else if h.state.sidebar_view == SidebarView::Settings {
                         h.state.sidebar_view = SidebarView::Clipboard;
                         h.invalidate();
                     } else if h.state.multi_select_mode || !h.state.selected_card_ids.is_empty() {
@@ -6148,7 +4990,6 @@ unsafe extern "system" fn main_wnd_proc(
                             HotkeyAction::InAppSearch
                                 | HotkeyAction::InAppToggleScratchpad
                                 | HotkeyAction::InAppTogglePinWindow
-                                | HotkeyAction::InAppQuickTheme
                                 | HotkeyAction::InAppSwitchTab
                                 | HotkeyAction::InAppOpenSettings
                         ) && has_mod;
@@ -6225,11 +5066,7 @@ unsafe extern "system" fn main_wnd_proc(
                     {
                         let n = h.state.cards.len();
                         if n > 0 {
-                            let cols = if h.uses_compact_layout() {
-                                1
-                            } else {
-                                h.state.wide_cols.max(1)
-                            };
+                            let cols = 1;
                             if vk == VK_DOWN.0 {
                                 h.state.selected_index = (h.state.selected_index + cols).min(n - 1);
                                 let est_y = (h.state.selected_index / cols) as f32 * 96.0;
@@ -6308,11 +5145,7 @@ unsafe extern "system" fn main_wnd_proc(
                 // Card arrow navigation & 1..9 quick paste
                 let n = h.state.cards.len();
                 if n > 0 {
-                    let cols = if h.uses_compact_layout() {
-                        1
-                    } else {
-                        h.state.wide_cols.max(1)
-                    };
+                    let cols = 1;
                     if vk == VK_DOWN.0 {
                         h.state.selected_index = (h.state.selected_index + cols).min(n - 1);
                         let est_y = (h.state.selected_index / cols) as f32 * 96.0;
@@ -6326,12 +5159,6 @@ unsafe extern "system" fn main_wnd_proc(
                         if est_y < h.state.list_scroll_y {
                             h.state.list_scroll_y = est_y.clamp(0.0, h.state.list_max_scroll);
                         }
-                        h.invalidate();
-                    } else if vk == VK_RIGHT.0 && cols > 1 {
-                        h.state.selected_index = (h.state.selected_index + 1).min(n - 1);
-                        h.invalidate();
-                    } else if vk == VK_LEFT.0 && cols > 1 {
-                        h.state.selected_index = h.state.selected_index.saturating_sub(1);
                         h.invalidate();
                     } else if (b'1' as u16..=b'9' as u16).contains(&vk) && !ctrl && !alt && !win {
                         let idx = (vk - b'1' as u16) as usize;
@@ -6447,51 +5274,16 @@ unsafe extern "system" fn main_wnd_proc(
             }
             LRESULT(0)
         }
-        WM_APP_LAN_EVENT => {
-            if let Some(h) = get_host(hwnd) {
-                let events: Vec<LanEvent> = {
-                    let mut q = h.lan_queue.lock().unwrap();
-                    std::mem::take(&mut *q)
-                };
-                for ev in events {
-                    match ev {
-                        LanEvent::TextReceived { text, .. } => {
-                            h.state.clip_guard.suppress_internal(1200);
-                            let _ = set_clipboard_text(&text);
-                            h.state.reload_all();
-                            let msg = tr(h.state.lang(), "ToastCopied").to_string();
-                            h.state.set_toast(msg);
-                        }
-                        LanEvent::ImageReceived { .. } => {
-                            h.state.reload_all();
-                            let msg = tr(h.state.lang(), "ToastCopied").to_string();
-                            h.state.set_toast(msg);
-                        }
-                        LanEvent::Status(s) => {
-                            h.state.lan_status = s;
-                        }
-                    }
-                }
-                h.invalidate();
-            }
-            LRESULT(0)
-        }
         WM_APP_OUTSIDE_CLICK => {
             if let Some(h) = get_host(hwnd) {
-                let on_taskbar = wparam.0 != 0;
                 if h.visible
                     && !IsIconic(hwnd).as_bool()
                     && !h.in_modal_dialog
                     && h.state.dragging_slider.is_none()
                     && h.shown_at.elapsed().as_millis() >= 180
                 {
-                    let should_hide = if !h.is_centered_mode() {
-                        !h.state.is_pinned && h.state.overlay == ActiveOverlay::None
-                    } else {
-                        h.state.settings_mgr.settings.hide_on_deactivate
-                            && h.state.overlay == ActiveOverlay::None
-                            && !on_taskbar
-                    };
+                    let should_hide =
+                        !h.state.is_pinned && h.state.overlay == ActiveOverlay::None;
                     if should_hide {
                         h.dismiss_window(true);
                     }
@@ -6567,7 +5359,6 @@ unsafe extern "system" fn main_wnd_proc(
             revoke_drop_target(hwnd);
             if let Some(h) = get_host(hwnd) {
                 h.unregister_all_hotkeys();
-                let _ = KillTimer(hwnd, TIMER_EDGE_POLL);
                 let _ = KillTimer(hwnd, TIMER_MEM_REFRESH);
                 let _ = KillTimer(hwnd, TIMER_IDLE_TRIM);
                 let _ = KillTimer(hwnd, TIMER_CLICK_OUTSIDE);
@@ -6689,7 +5480,6 @@ pub fn run_app(
             tray: None,
             tray_icon,
             tray_allowed: !self_test,
-            styled_mode: HostWindowMode::Sidebar,
             surface_is_layered: true,
             last_layered_ok: false,
             visible: false,
@@ -6703,16 +5493,9 @@ pub fn run_app(
             drag_candidate: None,
             alt_drag_paste: None,
             pending_multi_toggle: None,
-            edge_dwell_ticks: 0,
-            outside_hover_ticks: 0,
-            mouse_entered_after_show: false,
-            last_hide_at: if start_silent {
-                Instant::now()
-            } else {
-                Instant::now() - Duration::from_secs(10)
-            },
             db_dirty: false,
             chrome_dirty: true,
+            system_light: system_uses_light_theme(),
             shown_at: Instant::now(),
             prev_mouse_down: false,
             mouse_hook: None,
@@ -6723,7 +5506,6 @@ pub fn run_app(
             preview_popup: PreviewPopup::new(),
             pending_preview_card_id: None,
             pending_preview_idx: None,
-            lan_queue: Arc::new(Mutex::new(Vec::new())),
             drop_queue: Arc::new(Mutex::new(Vec::new())),
         });
 
@@ -6746,15 +5528,10 @@ pub fn run_app(
             }),
         );
 
-        if !host.is_sidebar_mode() {
-            host.sync_window_mode_styles(false);
-        } else {
-            host.apply_visual_chrome();
-        }
+        host.apply_visual_chrome();
         let clip_ok = attach_clipboard_listener(hwnd);
         host.register_all_hotkeys();
         host.install_win_v_hook();
-        let _ = SetTimer(hwnd, TIMER_EDGE_POLL, 50, None);
 
         // Start cleanly in hidden/idle state + schedule post-shell-init trim
         trim_working_set();
@@ -6765,25 +5542,19 @@ pub fn run_app(
             let idle_mb =
                 copybox_win::memory::get_private_working_set_bytes() as f64 / (1024.0 * 1024.0);
 
-            // Always test Sidebar mode explicitly regardless of user's currently saved WindowMode
-            let orig_mode = host.state.settings_mgr.settings.window_mode.clone();
-            if !host.is_sidebar_mode() {
-                host.state.settings_mgr.settings.window_mode = "Sidebar".to_string();
-                host.sync_window_mode_styles(false);
-            }
-
-            // Expand window, render real Direct2D frame, measure expanded memory + verify exact DPI, pixel fill & ZERO focus theft!
-            let fg_before_sb = GetForegroundWindow();
+            // Compact Cursor popover: real Direct2D ULW frame, exact DPI, correct ToolWindow/TopMost
+            // chrome, compact resize limits and ZERO focus theft.
+            let fg_before = GetForegroundWindow();
             host.show_window(false);
             host.snap_open_anim_if_active();
             host.paint();
             std::thread::sleep(Duration::from_millis(80));
-            let fg_after_sb = GetForegroundWindow();
-            let sb_no_focus_steal =
-                fg_after_sb != hwnd && (fg_before_sb.0.is_null() || fg_after_sb == fg_before_sb);
+            let fg_after = GetForegroundWindow();
+            let no_focus_steal =
+                fg_after != hwnd && (fg_before.0.is_null() || fg_after == fg_before);
             let expanded_mb =
                 copybox_win::memory::get_private_working_set_bytes() as f64 / (1024.0 * 1024.0);
-            let (sb_dpi_x, sb_px_w, sb_dip_w) = if let Some(ref surf) = host.layered {
+            let (popup_dpi_x, popup_px_w, popup_dip_w) = if let Some(ref surf) = host.layered {
                 let (mut dx, mut dy) = (0.0f32, 0.0f32);
                 surf.dc_rt.GetDpi(&mut dx, &mut dy);
                 let dip = surf.dc_rt.GetSize();
@@ -6797,65 +5568,28 @@ pub fn run_app(
             } else {
                 (0.0, 0, 0.0)
             };
-            let sb_ulw_ok = !host.uses_layered_surface() || host.last_layered_ok;
+            let popup_ulw_ok = host.last_layered_ok && host.visible;
+            let ex_popup = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            let popup_toolwindow =
+                (ex_popup & WS_EX_TOOLWINDOW.0) != 0 && (ex_popup & WS_EX_APPWINDOW.0) == 0;
+            let popup_topmost = (ex_popup & WS_EX_TOPMOST.0) != 0;
+            let (min_w, max_w, min_h, max_h) = host.resize_dip_limits();
+            let resize_limits_ok = min_w == 320 && max_w == 560 && min_h == 360 && max_h == 980;
 
-            // Live verification of Sidebar 75% per-pixel background-only transparency (UpdateLayeredWindow)
+            // Per-pixel background-only transparency stays ULW-clean at 25% opacity.
             let orig_op = host.state.settings_mgr.settings.window_opacity;
             host.state.settings_mgr.settings.window_opacity = 0.25;
             host.apply_visual_chrome();
             host.paint();
-            let sb_transp_ulw_ok = host.uses_layered_surface() && host.last_layered_ok;
+            let popup_transp_ulw_ok = host.last_layered_ok;
             host.state.settings_mgr.settings.window_opacity = orig_op;
             host.apply_visual_chrome();
 
-            // Live verification of custom sidebar height (75%) across all 3 vertical align modes (Top / Center / Bottom)
-            let orig_sb_pct = host.state.settings_mgr.settings.sidebar_height_percent;
-            let orig_sb_align = host.state.settings_mgr.settings.sidebar_vertical_align.clone();
-            let orig_edge = host.state.settings_mgr.settings.dock_edge.clone();
-            let (mon_st, _, _, _, _, h100) = host.compute_target_geometry();
-            host.state.settings_mgr.settings.sidebar_height_percent = 75;
-            host.state.settings_mgr.settings.sidebar_vertical_align = "Top".to_string();
-            let (_, _, _, y_top, _, h75) = host.compute_target_geometry();
-            host.state.settings_mgr.settings.sidebar_vertical_align = "Center".to_string();
-            let (_, _, _, y_mid, _, _) = host.compute_target_geometry();
-            host.state.settings_mgr.settings.sidebar_vertical_align = "Bottom".to_string();
-            let (_, _, _, y_bot, _, _) = host.compute_target_geometry();
-            let sb_height_custom_ok = h75 < h100
-                && y_top == mon_st.work_rect.top
-                && y_mid > y_top
-                && y_bot > y_mid
-                && (y_bot + h75) == mon_st.work_rect.bottom;
-            host.state.settings_mgr.settings.sidebar_height_percent = orig_sb_pct;
-            host.state.settings_mgr.settings.sidebar_vertical_align = orig_sb_align;
-            host.state.settings_mgr.settings.dock_edge = orig_edge;
-
-            // Live verification of Centered mode (Taskbar WS_EX_APPWINDOW, no WS_EX_TOOLWINDOW, UpdateLayeredWindow OK,
-            // stays visible on switch, and blur/dismiss minimizes onto Taskbar instead of retracting to tray!)
-            host.state.settings_mgr.settings.window_mode = "Centered".to_string();
-            host.sync_window_mode_styles(true);
-            let ex_centered = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-            let centered_appwindow = (ex_centered & WS_EX_APPWINDOW.0) != 0;
-            let centered_toolwindow = (ex_centered & WS_EX_TOOLWINDOW.0) != 0;
-            let centered_layered_ok = host.last_layered_ok;
-            let centered_stayed_visible = host.visible;
-            let centered_no_focus_steal = GetForegroundWindow() != hwnd;
-            host.minimize_centered_to_taskbar(false);
-            let centered_blur_taskbar_kept =
-                IsIconic(hwnd).as_bool() && IsWindowVisible(hwnd).as_bool() && host.visible;
-            host.show_window(false);
-            host.snap_open_anim_if_active();
-            let centered_restore_ok = !IsIconic(hwnd).as_bool()
-                && IsWindowVisible(hwnd).as_bool()
-                && host.visible
-                && GetForegroundWindow() != hwnd;
-
-            // Live verification of Centered mode borderless edge-drag resize + 80-step memory stress test!
-            let orig_cw = host.state.settings_mgr.settings.centered_width_dip;
-            let orig_ch = host.state.settings_mgr.settings.centered_height_dip;
+            // Borderless 4-edge drag resize inside the compact limits (grow, then restore).
             let resize_mem_before_mb =
                 copybox_win::memory::get_private_working_set_bytes() as f64 / (1024.0 * 1024.0);
             let mut resize_mem_peak_mb = resize_mem_before_mb;
-            let centered_resize_ok = if let Some(wr0) = get_window_rect(hwnd) {
+            let popup_resize_ok = if let Some(wr0) = get_window_rect(hwnd) {
                 let br_lp = LPARAM(
                     (((wr0.bottom - 2) as u16 as isize) << 16) | ((wr0.right - 2) as u16 as isize),
                 );
@@ -6864,16 +5598,14 @@ pub fn run_app(
                 let armed_ok = host.active_resize.is_some();
                 let mut grew_ok = false;
                 if let Some(rz) = host.active_resize {
-                    // Simulate 80 vigorous consecutive border-drag frames (grow +400x+240 then shrink back)
+                    // 40 grow + 40 shrink frames: exercises limit clamping and surface reuse.
                     for step in 1..=80i32 {
                         let t = if step <= 40 { step } else { 80 - step + 1 };
-                        let dx = t * 10;
-                        let dy = t * 6;
                         let next_rc = host.compute_resized_rect(
                             rz,
                             POINT {
-                                x: rz.start_cursor.x + dx,
-                                y: rz.start_cursor.y + dy,
+                                x: rz.start_cursor.x + t * 6,
+                                y: rz.start_cursor.y + t * 4,
                             },
                         );
                         host.apply_resize_rect(next_rc, true);
@@ -6900,10 +5632,8 @@ pub fn run_app(
                 copybox_win::memory::get_private_working_set_bytes() as f64 / (1024.0 * 1024.0);
             let resize_mem_ok =
                 (resize_mem_peak_mb - resize_mem_before_mb) < 12.0 && resize_mem_after_mb < 16.0;
-            host.state.settings_mgr.settings.centered_width_dip = orig_cw;
-            host.state.settings_mgr.settings.centered_height_dip = orig_ch;
 
-            // Live verification of blank-area drag to move window (zero focus steal!)
+            // Live verification of blank-area drag to move the popover (zero focus steal!)
             let blank_drag_move_ok = if let Some(wr0) = get_window_rect(hwnd) {
                 host.start_window_move(false, (12, 12));
                 if let Some(mv) = host.active_window_move {
@@ -6924,32 +5654,13 @@ pub fn run_app(
             } else {
                 false
             };
-
-            // Live verification of v4.9.0 Cursor Follow mode (Compact + Wide, ToolWindow + TopMost + ULW + 0 focus theft!)
-            let orig_cstyle = host.state.settings_mgr.settings.cursor_panel_style.clone();
-            host.state.settings_mgr.settings.window_mode = "Cursor".to_string();
-            host.state.settings_mgr.settings.cursor_panel_style = "Compact".to_string();
-            host.sync_window_mode_styles(true);
-            let ex_cursor = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-            let cursor_toolwindow = (ex_cursor & WS_EX_TOOLWINDOW.0) != 0 && (ex_cursor & WS_EX_APPWINDOW.0) == 0;
-            let cursor_topmost = (ex_cursor & WS_EX_TOPMOST.0) != 0;
-            let cursor_compact_ulw_ok = host.last_layered_ok && host.visible;
-            let cursor_no_focus_steal = GetForegroundWindow() != hwnd;
-            let (c_min_w, c_max_w, _, _) = host.resize_dip_limits();
-            host.apply_cursor_panel_style_live("Wide");
-            let cursor_wide_ulw_ok = host.last_layered_ok && host.visible && host.uses_wide_layout();
-            let (w_min_w, w_max_w, _, _) = host.resize_dip_limits();
-            let resize_limits_ok = c_min_w == 320 && c_max_w == 560 && w_min_w == 420 && w_max_w == 1400;
-            host.state.settings_mgr.settings.cursor_panel_style = orig_cstyle;
-            host.state.settings_mgr.settings.window_mode = orig_mode;
-
             host.finish_hide_cleanup();
             std::thread::sleep(Duration::from_millis(40));
             let post_hide_mb =
                 copybox_win::memory::get_private_working_set_bytes() as f64 / (1024.0 * 1024.0);
 
             let report = format!(
-                "SELF_TEST_OK|cold_start_ms={cold_ms}|idle_mb={idle_mb:.2}|expanded_mb={expanded_mb:.2}|post_hide_mb={post_hide_mb:.2}|clip_listener={clip_ok}|drop_target_ok={drop_target_ok}|cards={}|tags={}|dpi_scale={:.2}|sb_dpi={sb_dpi_x:.1}|sb_px_w={sb_px_w}|sb_dip_w={sb_dip_w:.1}|sb_ulw_ok={sb_ulw_ok}|sb_transp_ulw_ok={sb_transp_ulw_ok}|sb_no_focus_steal={sb_no_focus_steal}|sb_h100={h100}|sb_h75={h75}|sb_height_custom_ok={sb_height_custom_ok}|centered_appwindow={centered_appwindow}|centered_toolwindow={centered_toolwindow}|centered_ulw_ok={centered_layered_ok}|centered_visible={centered_stayed_visible}|centered_no_focus_steal={centered_no_focus_steal}|centered_blur_taskbar_kept={centered_blur_taskbar_kept}|centered_restore_ok={centered_restore_ok}|centered_resize_ok={centered_resize_ok}|blank_drag_move_ok={blank_drag_move_ok}|resize_mem_before_mb={resize_mem_before_mb:.2}|resize_mem_peak_mb={resize_mem_peak_mb:.2}|resize_mem_after_mb={resize_mem_after_mb:.2}|resize_mem_ok={resize_mem_ok}|cursor_toolwindow={cursor_toolwindow}|cursor_topmost={cursor_topmost}|cursor_compact_ulw_ok={cursor_compact_ulw_ok}|cursor_wide_ulw_ok={cursor_wide_ulw_ok}|cursor_no_focus_steal={cursor_no_focus_steal}|resize_limits_ok={resize_limits_ok}",
+                "SELF_TEST_OK|cold_start_ms={cold_ms}|idle_mb={idle_mb:.2}|expanded_mb={expanded_mb:.2}|post_hide_mb={post_hide_mb:.2}|clip_listener={clip_ok}|drop_target_ok={drop_target_ok}|cards={}|tags={}|dpi_scale={:.2}|popup_dpi={popup_dpi_x:.1}|popup_px_w={popup_px_w}|popup_dip_w={popup_dip_w:.1}|popup_ulw_ok={popup_ulw_ok}|popup_transp_ulw_ok={popup_transp_ulw_ok}|popup_no_focus_steal={no_focus_steal}|popup_toolwindow={popup_toolwindow}|popup_topmost={popup_topmost}|popup_resize_ok={popup_resize_ok}|blank_drag_move_ok={blank_drag_move_ok}|resize_mem_before_mb={resize_mem_before_mb:.2}|resize_mem_peak_mb={resize_mem_peak_mb:.2}|resize_mem_after_mb={resize_mem_after_mb:.2}|resize_mem_ok={resize_mem_ok}|resize_limits_ok={resize_limits_ok}",
                 host.state.cards.len(),
                 host.state.custom_tags.len(),
                 host.dpi_scale

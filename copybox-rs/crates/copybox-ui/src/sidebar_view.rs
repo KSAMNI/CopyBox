@@ -159,16 +159,7 @@ pub fn render_sidebar(
         // Tactile segmented capsule for the single [Clipboard] view + right tool cluster
         let bs = if is_cursor && dip_w < 380.0 { 22.0 } else { 24.0 };
         let gap = if is_cursor && dip_w < 380.0 { 2.0 } else { 3.0 };
-        let beta_w = if is_cursor {
-            (c.gfx.measure_text_width("Beta", FontRole::Ui10) + 10.0).clamp(30.0, 42.0)
-        } else {
-            0.0
-        };
-        let btn_cnt = if is_cursor { 5.0 } else { 4.0 };
-        let right_tools_w = btn_cnt * bs
-            + (btn_cnt - 1.0) * gap
-            + if is_cursor { beta_w + 6.0 } else { 0.0 }
-            + 12.0;
+        let right_tools_w = 2.0 * bs + gap + 12.0;
         let seg_r = RectF::new(10.0, 7.0, (dip_w - right_tools_w - 12.0).max(116.0), 32.0);
         c.fill_rounded(seg_r, 8.0, th.input_bg);
         c.stroke_rounded(seg_r.inset(0.5), 8.0, 1.0, th.border);
@@ -246,55 +237,10 @@ pub fn render_sidebar(
             st.push_hit(tr_rect, UiAction::SwitchTab(view), true);
         }
 
-        // Right chrome buttons: [LayoutSwitch (Cursor only)], LAN Phone, Quick Theme, Pin, Settings
+        // Compact clipboard chrome: Pin and Settings only.
         let btn_y = (header_h - bs) * 0.5;
         let set_r = RectF::new(dip_w - 8.0 - bs, btn_y, bs, bs);
         let pin_r = RectF::new(set_r.x - gap - bs, btn_y, bs, bs);
-        let thm_r = RectF::new(pin_r.x - gap - bs, btn_y, bs, bs);
-        let lan_r = RectF::new(thm_r.x - gap - bs, btn_y, bs, bs);
-
-        if is_cursor {
-            let lay_r = RectF::new(lan_r.x - gap - bs, btn_y, bs, bs);
-            draw_icon_btn(
-                c,
-                st,
-                &th,
-                lay_r,
-                IconKind::LayoutSwitch,
-                false,
-                false,
-                hover_pt.map(|(x, y)| lay_r.contains(x, y)).unwrap_or(false),
-                UiAction::ToggleCursorPanelStyle,
-            );
-            let beta_r = RectF::new(lay_r.x - 5.0 - beta_w, (header_h - 16.0) * 0.5, beta_w, 16.0);
-            draw_beta_badge(c, &th, beta_r);
-        }
-        draw_icon_btn(
-            c,
-            st,
-            &th,
-            lan_r,
-            IconKind::Phone,
-            st.lan_server.is_some(),
-            false,
-            hover_pt.map(|(x, y)| lan_r.contains(x, y)).unwrap_or(false),
-            UiAction::ToggleLanOverlay,
-        );
-        draw_icon_btn(
-            c,
-            st,
-            &th,
-            thm_r,
-            if th.spec.is_light {
-                IconKind::Moon
-            } else {
-                IconKind::Sun
-            },
-            false,
-            false,
-            hover_pt.map(|(x, y)| thm_r.contains(x, y)).unwrap_or(false),
-            UiAction::QuickToggleTheme,
-        );
         draw_icon_btn(
             c,
             st,
@@ -816,26 +762,6 @@ pub fn draw_settings_content(
     };
 
     // Pre-compute match flags per setting control so section headers appear cleanly only when needed
-    let m_mode = settings_match(
-        &q,
-        &[
-            tr(&lang, "WindowModeTitle"),
-            tr(&lang, "WindowModeSidebar"),
-            tr(&lang, "WindowModeCentered"),
-            tr(&lang, "WindowModeCursor"),
-            "窗口模式 侧边栏 居中 跟随鼠标 beta window mode sidebar centered cursor",
-        ],
-    );
-    let m_cursor_style = (s.is_cursor_mode() || searching)
-        && settings_match(
-            &q,
-            &[
-                tr(&lang, "CursorStyleTitle"),
-                tr(&lang, "CursorStyleCompact"),
-                tr(&lang, "CursorStyleWide"),
-                "随鼠 样式 精简 列表 宽屏 网格 cursor style compact wide",
-            ],
-        );
     let m_cursor_anchor = (s.is_cursor_mode() || searching)
         && settings_match(
             &q,
@@ -871,36 +797,13 @@ pub fn draw_settings_content(
             "语言 中文 英文 language english chinese",
         ],
     );
-    let m_dock = (s.is_sidebar_mode() || searching)
-        && settings_match(
-            &q,
-            &[
-                tr(&lang, "DockEdgeLabel"),
-                tr(&lang, "DockEdgeLeft"),
-                tr(&lang, "DockEdgeRight"),
-                tr(&lang, "DockEdgeAuto"),
-                "贴边 方向 左侧 右侧 边缘 dock edge left right auto",
-            ],
-        );
-    let m_monitor = (!s.is_cursor_mode() || searching)
-        && settings_match(
+    let m_monitor = settings_match(
             &q,
             &[
                 tr(&lang, "MonitorStrategyLabel"),
                 tr(&lang, "MonitorFollowCursor"),
                 tr(&lang, "MonitorPrimaryOnly"),
                 "显示器 屏幕 多屏 主屏 monitor display screen",
-            ],
-        );
-    let m_sb_height = (s.is_sidebar_mode() || searching)
-        && settings_match(
-            &q,
-            &[
-                tr(&lang, "SidebarHeightLabel"),
-                tr(&lang, "SidebarAlignTop"),
-                tr(&lang, "SidebarAlignCenter"),
-                tr(&lang, "SidebarAlignBottom"),
-                "侧边栏 高度 长度 对齐 顶部 底部 sidebar height align",
             ],
         );
     let m_hover_preview = settings_match(
@@ -932,19 +835,6 @@ pub fn draw_settings_content(
         ],
     );
 
-    let m_theme = settings_match(
-        &q,
-        &[
-            tr(&lang, "AppearanceTitle"),
-            tr(&lang, "ThemeDarkShort"),
-            tr(&lang, "ThemeLightShort"),
-            tr(&lang, "ThemeAuroraShort"),
-            tr(&lang, "ThemeSunsetShort"),
-            tr(&lang, "ThemeOceanShort"),
-            tr(&lang, "ThemeCustomShort"),
-            "外观 主题 深色 浅色 极光 暮色 深海 壁纸 背景图 theme dark light wallpaper",
-        ],
-    );
     let m_font = settings_match(
         &q,
         &[
@@ -1113,20 +1003,16 @@ pub fn draw_settings_content(
         ],
     );
 
-    let any_general = m_mode
-        || m_cursor_style
-        || m_cursor_anchor
+    let any_general = m_cursor_anchor
         || m_caret
         || m_hotkeys
         || m_lang
-        || m_dock
         || m_monitor
-        || m_sb_height
         || m_hover_preview
         || m_auto_focus
         || m_startup
         || m_reset_size;
-    let any_appearance = m_theme || m_font || m_opacity || m_backdrop || m_sound || m_anim;
+    let any_appearance = m_font || m_opacity || m_backdrop || m_sound || m_anim;
     let any_privacy = m_fs_dnd || m_manual_dnd || m_auto_mask || m_ignore_pwd || m_blacklist;
     let any_storage = m_dedup
         || m_max_hist
@@ -1143,75 +1029,6 @@ pub fn draw_settings_content(
     // 1. General
     if any_general {
         section_title(c, &mut y, tr(&lang, "WindowModeTitle"));
-    }
-    if m_mode {
-        let mode_seg_r = RectF::new(scroll_area.x + pad, y, w, 28.0);
-        draw_segmented(
-            c,
-            st,
-            th,
-            mode_seg_r,
-            &[
-                (
-                    tr(&lang, "WindowModeSidebar"),
-                    s.is_sidebar_mode(),
-                    UiAction::SetWindowMode("Sidebar"),
-                ),
-                (
-                    tr(&lang, "WindowModeCentered"),
-                    s.is_centered_mode(),
-                    UiAction::SetWindowMode("Centered"),
-                ),
-                (
-                    tr(&lang, "WindowModeCursor"),
-                    s.is_cursor_mode(),
-                    UiAction::SetWindowMode("Cursor"),
-                ),
-            ],
-            hover_in,
-        );
-        // Crisp "Beta" tag anchored at the top-right corner of the "跟随鼠标" option
-        let beta_w = (c.gfx.measure_text_width("Beta", FontRole::Ui10) + 8.0).clamp(28.0, 40.0);
-        let beta_r = RectF::new(
-            mode_seg_r.x + mode_seg_r.w - beta_w + 2.0,
-            mode_seg_r.y - 6.0,
-            beta_w,
-            13.5,
-        );
-        draw_beta_badge(c, th, beta_r);
-        y += 34.0;
-    }
-
-    if m_cursor_style {
-        c.draw_text(
-            tr(&lang, "CursorStyleTitle"),
-            RectF::new(scroll_area.x + pad + 2.0, y, w, 16.0),
-            FontRole::Ui10,
-            th.text_secondary,
-            TextAlign::Left,
-            true,
-        );
-        y += 18.0;
-        draw_segmented(
-            c,
-            st,
-            th,
-            RectF::new(scroll_area.x + pad, y, w, 26.0),
-            &[
-                (
-                    tr(&lang, "CursorStyleCompact"),
-                    !s.cursor_uses_wide(),
-                    UiAction::SetCursorPanelStyle("Compact"),
-                ),
-                (
-                    tr(&lang, "CursorStyleWide"),
-                    s.cursor_uses_wide(),
-                    UiAction::SetCursorPanelStyle("Wide"),
-                ),
-            ],
-            hover_in,
-        );
-        y += 32.0;
     }
 
     if m_cursor_anchor {
@@ -1330,33 +1147,6 @@ pub fn draw_settings_content(
         y += 34.0;
     }
 
-    if m_dock {
-        c.draw_text(
-            tr(&lang, "DockEdgeLabel"),
-            RectF::new(scroll_area.x + pad + 2.0, y, w, 16.0),
-            FontRole::Ui10,
-            th.text_secondary,
-            TextAlign::Left,
-            true,
-        );
-        y += 18.0;
-        let is_left = s.dock_edge.eq_ignore_ascii_case("Left");
-        let is_auto = s.dock_edge.eq_ignore_ascii_case("Auto");
-        let is_right = !is_left && !is_auto;
-        draw_segmented(
-            c,
-            st,
-            th,
-            RectF::new(scroll_area.x + pad, y, w, 26.0),
-            &[
-                (tr(&lang, "DockEdgeLeft"), is_left, UiAction::SetDockEdge("Left")),
-                (tr(&lang, "DockEdgeRight"), is_right, UiAction::SetDockEdge("Right")),
-                (tr(&lang, "DockEdgeAuto"), is_auto, UiAction::SetDockEdge("Auto")),
-            ],
-            hover_in,
-        );
-        y += 32.0;
-    }
 
     if m_monitor {
         c.draw_text(
@@ -1390,64 +1180,6 @@ pub fn draw_settings_content(
         y += 32.0;
     }
 
-    if m_sb_height {
-        let sb_h_pct = s.sidebar_height_percent.clamp(45, 100);
-        let _ = draw_slider_row(
-            c,
-            st,
-            th,
-            RectF::new(scroll_area.x + pad, y, w, 38.0),
-            None,
-            tr(&lang, "SidebarHeightLabel"),
-            &format!("{sb_h_pct}%"),
-            ((sb_h_pct - 45) as f32 / 55.0).clamp(0.0, 1.0),
-            UiAction::SliderSidebarHeight,
-        );
-        y += 40.0;
-        draw_segmented(
-            c,
-            st,
-            th,
-            RectF::new(scroll_area.x + pad, y, w, 24.0),
-            &[
-                ("60%", sb_h_pct == 60, UiAction::SetSidebarHeight(60)),
-                ("75%", sb_h_pct == 75, UiAction::SetSidebarHeight(75)),
-                ("90%", sb_h_pct == 90, UiAction::SetSidebarHeight(90)),
-                ("100%", sb_h_pct == 100, UiAction::SetSidebarHeight(100)),
-            ],
-            hover_in,
-        );
-        y += 30.0;
-
-        let is_align_top = s.sidebar_vertical_align.eq_ignore_ascii_case("Top");
-        let is_align_bottom = s.sidebar_vertical_align.eq_ignore_ascii_case("Bottom");
-        let is_align_center = !is_align_top && !is_align_bottom;
-        draw_segmented(
-            c,
-            st,
-            th,
-            RectF::new(scroll_area.x + pad, y, w, 26.0),
-            &[
-                (
-                    tr(&lang, "SidebarAlignTop"),
-                    is_align_top,
-                    UiAction::SetSidebarVerticalAlign("Top"),
-                ),
-                (
-                    tr(&lang, "SidebarAlignCenter"),
-                    is_align_center,
-                    UiAction::SetSidebarVerticalAlign("Center"),
-                ),
-                (
-                    tr(&lang, "SidebarAlignBottom"),
-                    is_align_bottom,
-                    UiAction::SetSidebarVerticalAlign("Bottom"),
-                ),
-            ],
-            hover_in,
-        );
-        y += 32.0;
-    }
 
     if m_hover_preview {
         draw_toggle_row(
@@ -1514,35 +1246,6 @@ pub fn draw_settings_content(
             y += 4.0;
         }
         section_title(c, &mut y, tr(&lang, "AppearanceTitle"));
-    }
-    if m_theme {
-        let themes: [(&'static str, &str); 6] = [
-            ("Dark", tr(&lang, "ThemeDarkShort")),
-            ("Light", tr(&lang, "ThemeLightShort")),
-            ("Aurora", tr(&lang, "ThemeAuroraShort")),
-            ("Sunset", tr(&lang, "ThemeSunsetShort")),
-            ("Ocean", tr(&lang, "ThemeOceanShort")),
-            ("Custom", tr(&lang, "ThemeCustomShort")),
-        ];
-        let t_gap = 6.0;
-        let t_w = (w - t_gap * 2.0) / 3.0;
-        for (i, (id, lbl)) in themes.into_iter().enumerate() {
-            let r = RectF::new(
-                scroll_area.x + pad + (i % 3) as f32 * (t_w + t_gap),
-                y + (i / 3) as f32 * 32.0,
-                t_w,
-                26.0,
-            );
-            let active = s.theme_mode.eq_ignore_ascii_case(id);
-            let hov = hover_in.map(|(x, y)| r.contains(x, y)).unwrap_or(false);
-            let act = if id == "Custom" {
-                UiAction::BrowseWallpaper
-            } else {
-                UiAction::SetTheme(id)
-            };
-            draw_pill_btn(c, st, th, r, lbl, active, false, false, hov, act);
-        }
-        y += 68.0;
     }
 
     if m_font {
@@ -2279,10 +1982,7 @@ pub fn draw_active_overlay(
     hover_pt: Option<(f32, f32)>,
 ) {
     let ov = st.overlay;
-    if ov == ActiveOverlay::None
-        || ov == ActiveOverlay::CenteredSettings
-        || ov == ActiveOverlay::CenteredHotkeys
-    {
+    if ov == ActiveOverlay::None {
         return;
     }
 
@@ -2296,121 +1996,6 @@ pub fn draw_active_overlay(
 
     let lang = st.lang().to_string();
     match ov {
-        ActiveOverlay::LanSync => {
-            let mw = (bounds.w - 36.0).clamp(240.0, 312.0);
-            let mh = 344.0;
-            let mr = RectF::new(
-                bounds.x + (bounds.w - mw) * 0.5,
-                bounds.y + (bounds.h - mh) * 0.5,
-                mw,
-                mh,
-            );
-            c.fill_rounded(mr, 12.0, th.spec.surface.with_alpha(252));
-            c.stroke_rounded(mr.inset(0.5), 12.0, 1.0, th.border);
-            st.push_hit(mr, UiAction::FocusField(FocusedField::None), false);
-
-            c.draw_text(
-                tr(&lang, "LanSyncTitle"),
-                RectF::new(mr.x + 16.0, mr.y + 14.0, mw - 32.0, 22.0),
-                FontRole::Title13Semi,
-                th.text_primary,
-                TextAlign::Center,
-                true,
-            );
-            c.draw_text(
-                tr(&lang, "LanSyncSubTitle"),
-                RectF::new(mr.x + 16.0, mr.y + 38.0, mw - 32.0, 18.0),
-                FontRole::Ui105,
-                th.text_secondary,
-                TextAlign::Center,
-                true,
-            );
-
-            // Render crisp QR vector matrix inside white frame
-            let qr_box_s = 164.0;
-            let qr_box = RectF::new(mr.x + (mw - qr_box_s) * 0.5, mr.y + 64.0, qr_box_s, qr_box_s);
-            c.fill_rounded(qr_box, 10.0, Rgba::new(255, 255, 255, 255));
-            if let Some(ref qr) = st.lan_qr {
-                let quiet = 2;
-                let total = (qr.size + quiet * 2) as f32;
-                let cell = (qr_box_s - 12.0) / total;
-                let ox = qr_box.x + 6.0;
-                let oy = qr_box.y + 6.0;
-                let dark = Rgba::new(0x11, 0x11, 0x14, 255);
-                for row in 0..qr.size {
-                    for col in 0..qr.size {
-                        if qr.get(col, row) {
-                            c.fill_rect(
-                                RectF::new(
-                                    ox + (col + quiet) as f32 * cell,
-                                    oy + (row + quiet) as f32 * cell,
-                                    cell + 0.35,
-                                    cell + 0.35,
-                                ),
-                                dark,
-                            );
-                        }
-                    }
-                }
-            }
-
-            let url_str = st
-                .lan_server
-                .as_ref()
-                .map(|s| s.pairing_url())
-                .unwrap_or_else(|| st.lan_status.clone());
-            c.draw_text(
-                &url_str,
-                RectF::new(mr.x + 14.0, mr.y + 238.0, mw - 28.0, 20.0),
-                FontRole::Mono10,
-                th.accent,
-                TextAlign::Center,
-                true,
-            );
-
-            let btn_y1 = mr.y + 266.0;
-            let copy_r = RectF::new(mr.x + 16.0, btn_y1, mw - 32.0, 28.0);
-            draw_pill_btn(
-                c,
-                st,
-                th,
-                copy_r,
-                tr(&lang, "LanSyncCopyUrl"),
-                false,
-                true,
-                false,
-                hover_pt.map(|(x, y)| copy_r.contains(x, y)).unwrap_or(false),
-                UiAction::LanCopyUrl,
-            );
-            let btn_y2 = mr.y + 302.0;
-            let hw = (mw - 40.0) * 0.5;
-            let hide_r = RectF::new(mr.x + 16.0, btn_y2, hw, 28.0);
-            let stop_r = RectF::new(mr.x + 24.0 + hw, btn_y2, hw, 28.0);
-            draw_pill_btn(
-                c,
-                st,
-                th,
-                hide_r,
-                tr(&lang, "BtnDone"),
-                false,
-                false,
-                false,
-                hover_pt.map(|(x, y)| hide_r.contains(x, y)).unwrap_or(false),
-                UiAction::LanHideOverlay,
-            );
-            draw_pill_btn(
-                c,
-                st,
-                th,
-                stop_r,
-                tr(&lang, "LanSyncStopBtn"),
-                false,
-                false,
-                true,
-                hover_pt.map(|(x, y)| stop_r.contains(x, y)).unwrap_or(false),
-                UiAction::LanStopService,
-            );
-        }
         ActiveOverlay::AddTag => {
             let mw = (bounds.w - 36.0).clamp(260.0, 324.0);
             let mh = 250.0;

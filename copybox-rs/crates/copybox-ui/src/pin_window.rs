@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Once;
 
-use copybox_core::theme::Rgba;
+use copybox_core::theme::{get_spec, system_theme_mode};
+use copybox_win::sys_ctrl::system_uses_light_theme;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_U};
@@ -21,7 +22,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowLongPtrW, SetWindowPos, ShowWindow, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA,
     HTCAPTION, HWND_TOPMOST, IDC_SIZEALL, LWA_ALPHA, SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOW,
     WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONUP, WM_SIZE, WNDCLASSW, WS_EX_LAYERED,
+    WM_MOUSEWHEEL, WM_NCLBUTTONDOWN, WM_PAINT, WM_RBUTTONUP, WM_SETTINGCHANGE,
+    WM_THEMECHANGED, WM_SIZE, WNDCLASSW, WS_EX_LAYERED,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
@@ -189,6 +191,10 @@ unsafe extern "system" fn pin_wnd_proc(
             let _ = EndPaint(hwnd, &ps);
             LRESULT(0)
         }
+        WM_SETTINGCHANGE | WM_THEMECHANGED => {
+            let _ = InvalidateRect(hwnd, None, false);
+            LRESULT(0)
+        }
         WM_SIZE => {
             if let Some(d) = get_pin_data(hwnd) {
                 let mut rc = RECT::default();
@@ -328,8 +334,9 @@ unsafe fn paint_pin_window(hwnd: HWND, d: &mut PinWindowData) {
     let dip_w = px_w as f32 / d.dpi_scale;
     let dip_h = px_h as f32 / d.dpi_scale;
 
+    let spec = get_spec(system_theme_mode(!system_uses_light_theme()));
     rt.BeginDraw();
-    rt.Clear(Some(&crate::gfx::d2d_color(Rgba::new(0x14, 0x14, 0x18, 255))));
+    rt.Clear(Some(&crate::gfx::d2d_color(spec.canvas.with_alpha(255))));
     if let Some(ref bmp) = d.bitmap {
         let dest = D2D_RECT_F {
             left: 0.0,
@@ -348,9 +355,9 @@ unsafe fn paint_pin_window(hwnd: HWND, d: &mut PinWindowData) {
         4.0,
         1.5,
         if d.hovered {
-            Rgba::new(0x3B, 0x82, 0xF6, 220)
+            spec.accent.with_alpha(220)
         } else {
-            Rgba::new(0x45, 0x45, 0x52, 180)
+            spec.border.with_alpha(220)
         },
     );
 
@@ -358,8 +365,8 @@ unsafe fn paint_pin_window(hwnd: HWND, d: &mut PinWindowData) {
         // Close button top-right
         let cr = RectF::new((dip_w - 28.0).max(4.0), 6.0, 22.0, 22.0);
         d.close_rect = cr;
-        canvas.fill_rounded(cr, 11.0, Rgba::new(0x11, 0x11, 0x14, 200));
-        draw_icon(&canvas, IconKind::Close, cr.inset(5.0), Rgba::new(255, 255, 255, 240));
+        canvas.fill_rounded(cr, 11.0, spec.surface.with_alpha(245));
+        draw_icon(&canvas, IconKind::Close, cr.inset(5.0), spec.text_primary.with_alpha(255));
 
         // Bottom HUD zoom & opacity badge
         let hud = format!(
@@ -369,12 +376,12 @@ unsafe fn paint_pin_window(hwnd: HWND, d: &mut PinWindowData) {
         );
         let hw = (d.gfx.measure_text_width(&hud, FontRole::Mono10) + 16.0).min(dip_w - 12.0);
         let hr = RectF::new(6.0, (dip_h - 24.0).max(6.0), hw, 18.0);
-        canvas.fill_rounded(hr, 5.0, Rgba::new(0x11, 0x11, 0x14, 195));
+        canvas.fill_rounded(hr, 5.0, spec.surface.with_alpha(245));
         canvas.draw_text(
             &hud,
             hr,
             FontRole::Mono10,
-            Rgba::new(244, 244, 245, 240),
+            spec.text_primary.with_alpha(255),
             TextAlign::Center,
             true,
         );

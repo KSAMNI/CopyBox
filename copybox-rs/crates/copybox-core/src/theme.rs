@@ -1,4 +1,7 @@
-/// Single Source of Truth theme palette & alpha math (1:1 port of v3.9.0 ThemePalette.cs)
+/// Single Source of Truth theme palette & alpha math.
+///
+/// The palette set is intentionally tiny: CopyBox follows the Windows light/dark setting,
+/// so only `LIGHT_SPEC` and `DARK_SPEC` exist (the old Aurora/Sunset/Ocean presets are retired).
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgb {
@@ -45,7 +48,7 @@ impl Rgba {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PaletteSpec {
     pub is_light: bool,
     pub canvas: Rgb,
@@ -65,110 +68,62 @@ pub struct PaletteSpec {
     pub code_num: Rgb,
 }
 
+/// Dark palette: neutral Windows 11 surfaces with the Fluent accent blue.
 pub const DARK_SPEC: PaletteSpec = PaletteSpec {
     is_light: false,
-    canvas: Rgb::new(0x11, 0x11, 0x14),
-    header: Rgb::new(0x14, 0x14, 0x18),
-    surface: Rgb::new(0x18, 0x18, 0x1C),
-    surface_hover: Rgb::new(0x23, 0x23, 0x29),
-    border: Rgb::new(0x27, 0x27, 0x2E),
-    text_primary: Rgb::new(0xF4, 0xF4, 0xF5),
-    text_secondary: Rgb::new(0x8E, 0x8E, 0x96),
-    accent: Rgb::new(0x3B, 0x82, 0xF6),
-    code_bg: Rgb::new(0x12, 0x12, 0x16),
+    canvas: Rgb::new(0x20, 0x20, 0x20),
+    header: Rgb::new(0x20, 0x20, 0x20),
+    surface: Rgb::new(0x2D, 0x2D, 0x2D),
+    surface_hover: Rgb::new(0x38, 0x38, 0x38),
+    border: Rgb::new(0x3F, 0x3F, 0x3F),
+    text_primary: Rgb::new(0xFF, 0xFF, 0xFF),
+    text_secondary: Rgb::new(0xC7, 0xC7, 0xC7),
+    accent: Rgb::new(0x60, 0xCD, 0xFF),
+    code_bg: Rgb::new(0x1B, 0x1B, 0x1B),
     code_text: Rgb::new(0xA1, 0xE3, 0xCB),
-    input_bg: Rgb::new(0x15, 0x15, 0x19),
+    input_bg: Rgb::new(0x2D, 0x2D, 0x2D),
     code_key: Rgb::new(0x7D, 0xD3, 0xFC),
     code_str: Rgb::new(0xFB, 0xBF, 0x24),
     code_brace: Rgb::new(0x94, 0xA3, 0xB8),
     code_num: Rgb::new(0xC0, 0x84, 0xFC),
 };
 
+/// Light palette: neutral Windows 11 surfaces with the Fluent dark accent blue.
 pub const LIGHT_SPEC: PaletteSpec = PaletteSpec {
     is_light: true,
-    canvas: Rgb::new(0xF5, 0xF5, 0xF7),
-    header: Rgb::new(0xFA, 0xFA, 0xFC),
+    canvas: Rgb::new(0xF3, 0xF3, 0xF3),
+    header: Rgb::new(0xF3, 0xF3, 0xF3),
     surface: Rgb::new(0xFF, 0xFF, 0xFF),
-    surface_hover: Rgb::new(0xEE, 0xEE, 0xF1),
-    border: Rgb::new(0xE2, 0xE2, 0xE7),
-    text_primary: Rgb::new(0x1D, 0x1D, 0x1F),
-    text_secondary: Rgb::new(0x6E, 0x6E, 0x73),
-    accent: Rgb::new(0x00, 0x7A, 0xFF),
-    code_bg: Rgb::new(0xF0, 0xF0, 0xF4),
+    surface_hover: Rgb::new(0xF7, 0xF7, 0xF7),
+    border: Rgb::new(0xE5, 0xE5, 0xE5),
+    text_primary: Rgb::new(0x1A, 0x1A, 0x1A),
+    text_secondary: Rgb::new(0x60, 0x60, 0x60),
+    accent: Rgb::new(0x00, 0x67, 0xC0),
+    code_bg: Rgb::new(0xF7, 0xF7, 0xF7),
     code_text: Rgb::new(0x0F, 0x76, 0x6E),
-    input_bg: Rgb::new(0xEC, 0xEC, 0xF0),
+    input_bg: Rgb::new(0xFF, 0xFF, 0xFF),
     code_key: Rgb::new(0x03, 0x69, 0xA1),
     code_str: Rgb::new(0xB4, 0x53, 0x09),
     code_brace: Rgb::new(0x47, 0x55, 0x69),
     code_num: Rgb::new(0x7E, 0x22, 0xCE),
 };
 
-pub const AURORA_SPEC: PaletteSpec = PaletteSpec {
-    is_light: false,
-    canvas: Rgb::new(0x10, 0x16, 0x15),
-    header: Rgb::new(0x12, 0x1A, 0x19),
-    surface: Rgb::new(0x16, 0x1F, 0x1D),
-    surface_hover: Rgb::new(0x1F, 0x2C, 0x29),
-    border: Rgb::new(0x25, 0x35, 0x32),
-    text_primary: Rgb::new(0xEE, 0xF7, 0xF4),
-    text_secondary: Rgb::new(0x88, 0xA8, 0x9E),
-    accent: Rgb::new(0x10, 0xB9, 0x81),
-    code_bg: Rgb::new(0x0E, 0x14, 0x13),
-    code_text: Rgb::new(0x6E, 0xE7, 0xB7),
-    input_bg: Rgb::new(0x12, 0x1A, 0x19),
-    code_key: Rgb::new(0x7D, 0xD3, 0xFC),
-    code_str: Rgb::new(0xFB, 0xBF, 0x24),
-    code_brace: Rgb::new(0x94, 0xA3, 0xB8),
-    code_num: Rgb::new(0xC0, 0x84, 0xFC),
-};
+/// Resolves the Windows app theme (`true` = dark) to the palette key accepted by
+/// [`get_spec`] / [`is_light_theme`]. The host reads the OS setting and passes the result.
+pub fn system_theme_mode(system_is_dark: bool) -> &'static str {
+    if system_is_dark {
+        "Dark"
+    } else {
+        "Light"
+    }
+}
 
-pub const SUNSET_SPEC: PaletteSpec = PaletteSpec {
-    is_light: false,
-    canvas: Rgb::new(0x17, 0x12, 0x16),
-    header: Rgb::new(0x1B, 0x15, 0x1A),
-    surface: Rgb::new(0x20, 0x18, 0x1F),
-    surface_hover: Rgb::new(0x2B, 0x20, 0x2A),
-    border: Rgb::new(0x36, 0x28, 0x34),
-    text_primary: Rgb::new(0xFA, 0xF2, 0xF4),
-    text_secondary: Rgb::new(0xAD, 0x92, 0x9E),
-    accent: Rgb::new(0xF9, 0x73, 0x16),
-    code_bg: Rgb::new(0x14, 0x10, 0x14),
-    code_text: Rgb::new(0xFD, 0xBA, 0x74),
-    input_bg: Rgb::new(0x1B, 0x15, 0x1A),
-    code_key: Rgb::new(0x7D, 0xD3, 0xFC),
-    code_str: Rgb::new(0xFB, 0xBF, 0x24),
-    code_brace: Rgb::new(0x94, 0xA3, 0xB8),
-    code_num: Rgb::new(0xC0, 0x84, 0xFC),
-};
-
-pub const OCEAN_SPEC: PaletteSpec = PaletteSpec {
-    is_light: false,
-    canvas: Rgb::new(0x0F, 0x14, 0x1B),
-    header: Rgb::new(0x12, 0x18, 0x21),
-    surface: Rgb::new(0x16, 0x1E, 0x29),
-    surface_hover: Rgb::new(0x1E, 0x29, 0x38),
-    border: Rgb::new(0x26, 0x33, 0x45),
-    text_primary: Rgb::new(0xF0, 0xF6, 0xFC),
-    text_secondary: Rgb::new(0x8B, 0x9E, 0xB4),
-    accent: Rgb::new(0x0E, 0xA5, 0xE9),
-    code_bg: Rgb::new(0x0C, 0x11, 0x17),
-    code_text: Rgb::new(0x7D, 0xD3, 0xFC),
-    input_bg: Rgb::new(0x12, 0x18, 0x21),
-    code_key: Rgb::new(0x7D, 0xD3, 0xFC),
-    code_str: Rgb::new(0xFB, 0xBF, 0x24),
-    code_brace: Rgb::new(0x94, 0xA3, 0xB8),
-    code_num: Rgb::new(0xC0, 0x84, 0xFC),
-};
-
+/// Maps a theme key to its palette. Anything that is not `Light` falls back to the
+/// dark palette, so retired preset names (`Aurora`/`Sunset`/`Ocean`), `Custom` and the
+/// `System` marker all resolve to a valid spec.
 pub fn get_spec(theme_mode: &str) -> PaletteSpec {
-    if theme_mode.eq_ignore_ascii_case("Light") {
+    if is_light_theme(theme_mode) {
         LIGHT_SPEC
-    } else if theme_mode.eq_ignore_ascii_case("Aurora") {
-        AURORA_SPEC
-    } else if theme_mode.eq_ignore_ascii_case("Sunset") {
-        SUNSET_SPEC
-    } else if theme_mode.eq_ignore_ascii_case("Ocean") {
-        OCEAN_SPEC
     } else {
         DARK_SPEC
     }
@@ -235,5 +190,72 @@ pub fn compute_alphas(backdrop_material: &str, raw_opacity: f64) -> ComputedAlph
             header_alpha: (a_header * 255.0).round().clamp(48.0, 255.0) as u8,
             card_alpha: (a_card * 255.0).round().clamp(60.0, 255.0) as u8,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_dark_palette_matches_neutral_windows11_spec() {
+        let s = DARK_SPEC;
+        assert!(!s.is_light);
+        assert_eq!(s.canvas, Rgb::new(0x20, 0x20, 0x20));
+        assert_eq!(s.header, s.canvas);
+        assert_eq!(s.surface, Rgb::new(0x2D, 0x2D, 0x2D));
+        assert_eq!(s.surface_hover, Rgb::new(0x38, 0x38, 0x38));
+        assert_eq!(s.border, Rgb::new(0x3F, 0x3F, 0x3F));
+        assert_eq!(s.text_primary, Rgb::new(0xFF, 0xFF, 0xFF));
+        assert_eq!(s.text_secondary, Rgb::new(0xC7, 0xC7, 0xC7));
+        assert_eq!(s.accent, Rgb::new(0x60, 0xCD, 0xFF));
+    }
+
+    #[test]
+    fn test_light_palette_matches_neutral_windows11_spec() {
+        let s = LIGHT_SPEC;
+        assert!(s.is_light);
+        assert_eq!(s.canvas, Rgb::new(0xF3, 0xF3, 0xF3));
+        assert_eq!(s.header, s.canvas);
+        assert_eq!(s.surface, Rgb::new(0xFF, 0xFF, 0xFF));
+        assert_eq!(s.surface_hover, Rgb::new(0xF7, 0xF7, 0xF7));
+        assert_eq!(s.border, Rgb::new(0xE5, 0xE5, 0xE5));
+        assert_eq!(s.text_primary, Rgb::new(0x1A, 0x1A, 0x1A));
+        assert_eq!(s.text_secondary, Rgb::new(0x60, 0x60, 0x60));
+        assert_eq!(s.accent, Rgb::new(0x00, 0x67, 0xC0));
+    }
+
+    #[test]
+    fn test_light_and_dark_specs_are_distinct_and_consistent() {
+        assert_ne!(DARK_SPEC, LIGHT_SPEC);
+        for spec in [DARK_SPEC, LIGHT_SPEC] {
+            // Surfaces must be layered: canvas (header) < surface < hover.
+            assert_ne!(spec.surface, spec.canvas);
+            assert_ne!(spec.surface_hover, spec.surface);
+            assert_ne!(spec.border, spec.surface);
+            assert_ne!(spec.accent, spec.text_primary);
+        }
+    }
+
+    #[test]
+    fn test_get_spec_and_is_light_theme_only_know_light_and_dark() {
+        assert_eq!(get_spec("Light"), LIGHT_SPEC);
+        assert_eq!(get_spec("light"), LIGHT_SPEC);
+        assert_eq!(get_spec("Dark"), DARK_SPEC);
+        assert_eq!(get_spec("dark"), DARK_SPEC);
+        assert!(is_light_theme("Light"));
+        assert!(!is_light_theme("Dark"));
+
+        // Retired presets, custom themes and the System marker fall back to dark.
+        for stale in ["Aurora", "Sunset", "Ocean", "Custom", "System", ""] {
+            assert_eq!(get_spec(stale), DARK_SPEC, "stale mode: {stale}");
+            assert!(!is_light_theme(stale), "stale mode: {stale}");
+        }
+
+        // The host maps the Windows setting through system_theme_mode().
+        assert_eq!(system_theme_mode(true), "Dark");
+        assert_eq!(system_theme_mode(false), "Light");
+        assert_eq!(get_spec(system_theme_mode(false)), LIGHT_SPEC);
+        assert_eq!(get_spec(system_theme_mode(true)), DARK_SPEC);
     }
 }

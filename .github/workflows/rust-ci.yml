@@ -39,8 +39,10 @@ jobs:
       - name: Run core regression tests (including tray settings)
         run: cargo test -p copybox-core
 
-      - name: Run Win+V state machine regression tests
-        run: cargo test -p copybox-ui --lib win_v_
+      - name: Run UI regressions (compact rendering, resizing, Win+V)
+        env:
+          COPYBOX_TEST_OUTPUT: ${{ runner.temp }}/copybox-previews
+        run: cargo test -p copybox-ui --lib
 
       - name: Upload release artifact
         uses: actions/upload-artifact@v4
@@ -48,3 +50,10 @@ jobs:
           name: CopyBox-windows-x64
           path: copybox-rs/target/release/CopyBox.exe
           if-no-files-found: warn
+
+      - name: Upload compact UI regression previews
+        uses: actions/upload-artifact@v4
+        with:
+          name: CopyBox-compact-previews
+          path: ${{ runner.temp }}/copybox-previews/*.png
+          if-no-files-found: error
