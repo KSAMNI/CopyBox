@@ -4758,8 +4758,12 @@ unsafe extern "system" fn main_wnd_proc(
                     h.state.settings_scroll_y = (h.state.settings_scroll_y + step)
                         .clamp(0.0, h.state.settings_max_scroll);
                 } else if let Some((_, py)) = h.hover_pt {
-                    // Horizontal scroll pills row when wheeling over y in [88..118]
-                    if (88.0..=120.0).contains(&py) {
+                    // Follow the rendered category row instead of the retired header's Y range.
+                    let over_pills = h.state.hit_zones.iter().any(|zone| {
+                        matches!(&zone.action, UiAction::SelectCategory(_) | UiAction::OpenAddTagOverlay)
+                            && py >= zone.rect.y && py <= zone.rect.y + zone.rect.h
+                    });
+                    if over_pills {
                         h.state.pills_scroll_x = (h.state.pills_scroll_x + step).clamp(0.0, 320.0);
                     } else {
                         h.state.list_scroll_y =

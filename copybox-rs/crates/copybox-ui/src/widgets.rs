@@ -518,6 +518,127 @@ pub fn draw_text_input(
     st.push_hit(rect, UiAction::FocusField(field), false);
 }
 
+/// Fixed geometry of the card top row: left metadata chips, the source-app label in the
+/// middle, and the right-side action bar / quiet timestamp cluster.
+const CARD_TOP_BTN_SIZE: f32 = 21.0;
+const CARD_TOP_BTN_GAP: f32 = 2.0;
+const CARD_TOP_BTN_RIGHT_PAD: f32 = 8.0;
+const CARD_TOP_QUIET_RIGHT_PAD: f32 = 10.0;
+const CARD_TOP_SHORTCUT_W: f32 = 16.0;
+const CARD_TOP_SHORTCUT_GAP: f32 = 6.0;
+const CARD_TOP_TIME_W: f32 = 68.0;
+const CARD_TOP_CHIP_GAP: f32 = 5.0;
+/// Smallest slot that still renders a meaningful (ellipsized) source-app label.
+pub(crate) const CARD_SOURCE_MIN_W: f32 = 12.0;
+
+/// Horizontal split of the card top row. `source_w` is the reserved (possibly ellipsized)
+/// label slot and always ends at `right_x`, so the label can never overlap the buttons.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct CardTopRowLayout {
+    pub left_x: f32,
+    pub right_x: f32,
+    pub content_w: f32,
+    pub badge_budget: f32,
+    pub source_x: f32,
+    pub source_w: f32,
+    pub source_visible: bool,
+}
+
+impl CardTopRowLayout {
+    /// Rect for `Canvas::draw_text` of the source-app label (ellipsized in place).
+    pub(crate) fn source_rect(&self, y: f32, h: f32) -> RectF {
+        RectF::new(self.source_x, y, self.source_w, h)
+    }
+}
+
+/// Width consumed by the right-aligned hover action bar (buttons + right padding).
+pub(crate) fn card_top_row_action_width(btn_count: usize) -> f32 {
+    btn_count as f32 * (CARD_TOP_BTN_SIZE + CARD_TOP_BTN_GAP) + CARD_TOP_BTN_RIGHT_PAD
+}
+
+/// Width consumed by the quiet (non-hovered) `[n]` shortcut badge + relative timestamp.
+pub(crate) fn card_top_row_quiet_width(show_shortcut: bool) -> f32 {
+    if show_shortcut {
+        CARD_TOP_SHORTCUT_W + CARD_TOP_SHORTCUT_GAP + CARD_TOP_TIME_W + CARD_TOP_QUIET_RIGHT_PAD
+    } else {
+        CARD_TOP_TIME_W + CARD_TOP_QUIET_RIGHT_PAD
+    }
+}
+
+/// Number of hover action buttons a card renders: 5 shared + type-specific (6 or 7 for
+/// Text/URL/Sensitive, 7 for Image/File).
+pub(crate) fn card_action_button_count(
+    is_image: bool,
+    is_file: bool,
+    has_url: bool,
+    has_sensitive: bool,
+) -> usize {
+    if is_image || is_file {
+        7
+    } else if has_url || has_sensitive {
+        7
+    } else {
+        6
+    }
+}
+
+/// Splits the top row into essential chips | optional badges | source label | right cluster.
+/// The essential (multi-select) chip is carved out first, the source label always gets a
+/// positive slot (when `source_w` is supplied and the remaining row is at least
+/// `CARD_SOURCE_MIN_W` wide) and is clipped against `right_x`; optional badges only get what
+/// is left over, so the title is never sacrificed for a badge or a button.
+pub(crate) fn card_top_row_layout(
+    card_x: f32,
+    card_w: f32,
+    pad_x: f32,
+    right_cluster_w: f32,
+    source_w: Option<f32>,
+    essential_w: f32,
+) -> CardTopRowLayout {
+    let left_x = card_x + pad_x;
+    let right_x = (card_x + card_w - right_cluster_w.max(0.0)).max(left_x);
+    let content_w = (right_x - left_x).max(0.0);
+    let essential_w = essential_w.max(0.0).min(content_w);
+    let available = (content_w - essential_w).max(0.0);
+    let (source_visible, source_w) = match source_w {
+        Some(measured) if available >= CARD_SOURCE_MIN_W => (true, measured.max(0.0).min(available)),
+        _ => (false, 0.0),
+    };
+    let badge_budget = (available - source_w - CARD_TOP_CHIP_GAP).max(0.0);
+    CardTopRowLayout {
+        left_x,
+        right_x,
+        content_w,
+        badge_budget,
+        source_x: right_x - source_w,
+        source_w,
+        source_visible,
+    }
+}
+
+/// Picks which optional badges fit, in draw order. `widths[i] <= 0.0` marks an absent badge.
+/// Once a badge does not fit, every following badge is suppressed; the returned `Some(w)` is
+/// the on-screen advance (width + gap) so callers never overrun the reserved label slot.
+pub(crate) fn card_fit_badges(widths: &[f32], budget: f32) -> Vec<Option<f32>> {
+    let mut out = Vec::with_capacity(widths.len());
+    let mut used = 0.0f32;
+    let mut closed = false;
+    for &w in widths {
+        if w <= 0.0 {
+            out.push(None);
+            continue;
+        }
+        if closed || used + w > budget + 0.01 {
+            closed = true;
+            out.push(None);
+        } else {
+            used += w;
+            out.push(Some(w));
+        }
+    }
+    out
+}
+
 pub fn draw_card(
     c: &mut Canvas<'_>,
     st: &mut AppState,
@@ -630,9 +751,47 @@ pub fn draw_card(
     let extra_top = ((ui_sc - 1.0).max(0.0) * 14.0).round();
     let chip_h = 16.0 + ((ui_sc - 1.0).max(0.0) * 8.0).round();
     let top_y = rect.y + 7.0;
-    let mut chip_x = rect.x + pad_x;
 
-    // Multi-select numbered badge or checkbox
+    // Split the row as chips | source-app label | right cluster. The cluster width comes from
+    // the actual action set, so the label always owns a positive slot and never runs under the
+    // buttons: badges are the only thing that may be suppressed.
+    let action_btn_count = card_action_button_count(
+        item.is_image(),
+        item.is_file(),
+        meta.extracted_url.is_some(),
+        sens.is_some(),
+    );
+    let right_cluster_w = if is_hovered {
+        card_top_row_action_width(action_btn_count)
+    } else {
+        card_top_row_quiet_width(idx < 9)
+    };
+    let measured_source_w = if item.source_app.is_empty() {
+        None
+    } else {
+        Some(c.gfx.measure_text_width(&item.source_app, FontRole::Ui10))
+    };
+    // The essential multi-select chip is reserved before the label so the checkbox/number can
+    // never be pushed off the row and never collides with the source-app label.
+    let essential_chip_w = if let Some(order) = multi_pos {
+        let bw = if order >= 10 { 22.0 } else { 17.0 };
+        bw + CARD_TOP_CHIP_GAP
+    } else if st.multi_select_mode {
+        20.0
+    } else {
+        0.0
+    };
+    let top_layout = card_top_row_layout(
+        rect.x,
+        rect.w,
+        pad_x,
+        right_cluster_w,
+        measured_source_w,
+        essential_chip_w,
+    );
+    let mut chip_x = top_layout.left_x;
+
+    // Multi-select numbered badge or checkbox (essential: never budgeted away)
     if let Some(order) = multi_pos {
         let bw = if order >= 10 { 22.0 } else { 17.0 };
         let br = RectF::new(chip_x, top_y + 0.5, bw, chip_h + 1.0);
@@ -646,7 +805,7 @@ pub fn draw_card(
             true,
         );
         st.push_hit(br, UiAction::ToggleCardMultiSelect(idx), true);
-        chip_x += bw + 5.0;
+        chip_x += bw + CARD_TOP_CHIP_GAP;
     } else if st.multi_select_mode {
         let cb_r = RectF::new(chip_x, top_y + 1.0, 15.0, 15.0);
         c.fill_rounded(cb_r, 4.0, th.input_bg);
@@ -655,15 +814,59 @@ pub fn draw_card(
         chip_x += 20.0;
     }
 
+    // Optional badges in draw order; 0.0 means "absent". Each width includes its trailing gap.
+    let pinned_w = if item.is_pinned { 11.0 } else { 0.0 };
+    let tag_w = if item.has_custom_tag() {
+        (c.gfx.measure_text_width(&item.custom_tag, FontRole::Ui10) + 12.0).min(96.0)
+            + CARD_TOP_CHIP_GAP
+    } else {
+        0.0
+    };
+    let ocr_w = if item.is_ocr_keyword_matched {
+        (c.gfx.measure_text_width(tr(&lang, "OcrMatchedBadge"), FontRole::Ui10) + 10.0).max(32.0)
+            + CARD_TOP_CHIP_GAP
+    } else {
+        0.0
+    };
+    let sens_w = if let Some(ref sk) = sens {
+        (c.gfx.measure_text_width(tr(&lang, sk.badge_key), FontRole::Ui10) + 12.0).min(78.0)
+            + CARD_TOP_CHIP_GAP
+    } else {
+        0.0
+    };
+    let file_w = match file_meta {
+        Some(ref fm) if fm.existing_count == 0 => {
+            (c.gfx.measure_text_width(tr(&lang, "FileBadgeMissing"), FontRole::Ui10) + 12.0)
+                .max(40.0)
+                + CARD_TOP_CHIP_GAP
+        }
+        Some(ref fm) if fm.total_count > 1 => {
+            let lbl = if lang == "en-US" {
+                format!("{} items", fm.total_count)
+            } else {
+                format!("{} 项", fm.total_count)
+            };
+            (c.gfx.measure_text_width(&lbl, FontRole::Ui10) + 10.0).max(34.0) + CARD_TOP_CHIP_GAP
+        }
+        _ => 0.0,
+    };
+    let queue_w = if in_queue { 20.0 + CARD_TOP_CHIP_GAP } else { 0.0 };
+    // `badge_budget` already excludes the essential chip and the reserved label slot.
+    let optional_budget = top_layout.badge_budget;
+    let fits = card_fit_badges(
+        &[pinned_w, tag_w, ocr_w, sens_w, file_w, queue_w],
+        optional_budget,
+    );
+
     // Pinned accent dot
-    if item.is_pinned {
+    if fits[0].is_some() {
         c.fill_circle(chip_x + 3.5, top_y + chip_h * 0.5 + 1.0, 3.0, th.accent);
-        chip_x += 11.0;
+        chip_x += pinned_w;
     }
 
     // Tag pill
-    if item.has_custom_tag() {
-        let tw = (c.gfx.measure_text_width(&item.custom_tag, FontRole::Ui10) + 12.0).min(96.0);
+    if fits[1].is_some() {
+        let tw = tag_w - CARD_TOP_CHIP_GAP;
         let tr_rect = RectF::new(chip_x, top_y + 1.0, tw, chip_h);
         c.fill_rounded(tr_rect, 4.0, th.accent_soft);
         c.draw_text(
@@ -674,13 +877,13 @@ pub fn draw_card(
             TextAlign::Center,
             true,
         );
-        chip_x += tw + 5.0;
+        chip_x += tag_w;
     }
 
     // OCR matched badge
-    if item.is_ocr_keyword_matched {
+    if fits[2].is_some() {
         let badge = tr(&lang, "OcrMatchedBadge");
-        let bw = (c.gfx.measure_text_width(badge, FontRole::Ui10) + 10.0).max(32.0);
+        let bw = ocr_w - CARD_TOP_CHIP_GAP;
         let br = RectF::new(chip_x, top_y + 1.0, bw, chip_h);
         c.fill_rounded(br, 4.0, Rgba::new(0x10, 0xB9, 0x81, 36));
         c.draw_text(
@@ -691,90 +894,91 @@ pub fn draw_card(
             TextAlign::Center,
             true,
         );
-        chip_x += bw + 5.0;
+        chip_x += ocr_w;
     }
 
     // Sensitive badge
-    if let Some(ref sk) = sens {
-        let label = tr(&lang, sk.badge_key);
-        let bw = (c.gfx.measure_text_width(label, FontRole::Ui10) + 12.0).min(78.0);
-        let br = RectF::new(chip_x, top_y + 1.0, bw, chip_h);
-        c.fill_rounded(br, 4.0, Rgba::new(0xF5, 0x9E, 0x0B, 34));
-        c.draw_text(
-            label,
-            br,
-            FontRole::Ui10,
-            Rgba::new(0xF5, 0x9E, 0x0B, 255),
-            TextAlign::Center,
-            true,
-        );
-        chip_x += bw + 5.0;
+    if fits[3].is_some() {
+        if let Some(ref sk) = sens {
+            let label = tr(&lang, sk.badge_key);
+            let bw = sens_w - CARD_TOP_CHIP_GAP;
+            let br = RectF::new(chip_x, top_y + 1.0, bw, chip_h);
+            c.fill_rounded(br, 4.0, Rgba::new(0xF5, 0x9E, 0x0B, 34));
+            c.draw_text(
+                label,
+                br,
+                FontRole::Ui10,
+                Rgba::new(0xF5, 0x9E, 0x0B, 255),
+                TextAlign::Center,
+                true,
+            );
+            chip_x += sens_w;
+        }
     }
 
     // File missing / multi-file badge
-    if let Some(ref fm) = file_meta {
-        if fm.existing_count == 0 {
-            let lbl = tr(&lang, "FileBadgeMissing");
-            let bw = (c.gfx.measure_text_width(lbl, FontRole::Ui10) + 12.0).max(40.0);
-            let br = RectF::new(chip_x, top_y + 1.0, bw, chip_h);
-            c.fill_rounded(br, 4.0, Rgba::new(0xEF, 0x44, 0x44, 38));
-            c.draw_text(
-                lbl,
-                br,
-                FontRole::Ui10,
-                th.danger,
-                TextAlign::Center,
-                true,
-            );
-            chip_x += bw + 5.0;
-        } else if fm.total_count > 1 {
-            let lbl = if lang == "en-US" {
-                format!("{} items", fm.total_count)
-            } else {
-                format!("{} 项", fm.total_count)
-            };
-            let bw = (c.gfx.measure_text_width(&lbl, FontRole::Ui10) + 10.0).max(34.0);
-            let br = RectF::new(chip_x, top_y + 1.0, bw, chip_h);
-            c.fill_rounded(br, 4.0, th.accent_soft);
-            c.draw_text(
-                &lbl,
-                br,
-                FontRole::Ui10,
-                th.accent,
-                TextAlign::Center,
-                true,
-            );
-            chip_x += bw + 5.0;
+    if fits[4].is_some() {
+        if let Some(ref fm) = file_meta {
+            let bw = file_w - CARD_TOP_CHIP_GAP;
+            if fm.existing_count == 0 {
+                let lbl = tr(&lang, "FileBadgeMissing");
+                let br = RectF::new(chip_x, top_y + 1.0, bw, chip_h);
+                c.fill_rounded(br, 4.0, Rgba::new(0xEF, 0x44, 0x44, 38));
+                c.draw_text(
+                    lbl,
+                    br,
+                    FontRole::Ui10,
+                    th.danger,
+                    TextAlign::Center,
+                    true,
+                );
+                chip_x += file_w;
+            } else if fm.total_count > 1 {
+                let lbl = if lang == "en-US" {
+                    format!("{} items", fm.total_count)
+                } else {
+                    format!("{} 项", fm.total_count)
+                };
+                let br = RectF::new(chip_x, top_y + 1.0, bw, chip_h);
+                c.fill_rounded(br, 4.0, th.accent_soft);
+                c.draw_text(
+                    &lbl,
+                    br,
+                    FontRole::Ui10,
+                    th.accent,
+                    TextAlign::Center,
+                    true,
+                );
+                chip_x += file_w;
+            }
         }
     }
 
     // Queue badge
-    if in_queue {
-        let br = RectF::new(chip_x, top_y + 1.0, 20.0, chip_h);
+    if fits[5].is_some() {
+        let br = RectF::new(chip_x, top_y + 1.0, queue_w - CARD_TOP_CHIP_GAP, chip_h);
         c.fill_rounded(br, 4.0, th.accent_soft);
         c.draw_text("Q", br, FontRole::Ui10, th.accent, TextAlign::Center, true);
-        chip_x += 24.0;
+        chip_x += queue_w;
     }
 
-    // Source app quiet label when room permits
-    if !item.source_app.is_empty() && !is_hovered {
-        let avail = (rect.x + rect.w - 86.0 - chip_x).max(0.0);
-        if avail > 36.0 {
-            c.draw_text(
-                &item.source_app,
-                RectF::new(chip_x, top_y, avail, 18.0),
-                FontRole::Ui10,
-                th.text_secondary,
-                TextAlign::Left,
-                true,
-            );
-        }
+    // Source app quiet label: always drawn when non-empty (hovered or not, selected or not),
+    // ellipsized into its reserved slot so it coexists with the shortcut action buttons.
+    if top_layout.source_visible {
+        c.draw_text(
+            &item.source_app,
+            top_layout.source_rect(top_y, 18.0),
+            FontRole::Ui10,
+            th.text_secondary,
+            TextAlign::Left,
+            true,
+        );
     }
 
     // Right side of top row: either hover action bar or quiet timestamp + [1..9] shortcut badge
     if is_hovered {
-        let mut bx = rect.x + rect.w - 8.0;
-        let btn_s = 21.0;
+        let mut bx = rect.x + rect.w - CARD_TOP_BTN_RIGHT_PAD;
+        let btn_s = CARD_TOP_BTN_SIZE;
         let by = top_y - 2.0;
 
         let mut push_btn = |c: &Canvas<'_>, st: &mut AppState, icon: IconKind, active: bool, danger: bool, act: UiAction| {
@@ -782,7 +986,7 @@ pub fn draw_card(
             let r = RectF::new(bx, by, btn_s, btn_s);
             let h = hover_pt.map(|(x, y)| r.contains(x, y)).unwrap_or(false);
             draw_icon_btn(c, st, th, r, icon, active, danger, h, act);
-            bx -= 2.0;
+            bx -= CARD_TOP_BTN_GAP;
         };
 
         push_btn(c, st, IconKind::Trash, false, true, UiAction::CardDelete(item.id));
@@ -806,9 +1010,9 @@ pub fn draw_card(
             }
         }
     } else {
-        let mut rx = rect.x + rect.w - 10.0;
+        let mut rx = rect.x + rect.w - CARD_TOP_QUIET_RIGHT_PAD;
         if idx < 9 {
-            let bw = 16.0;
+            let bw = CARD_TOP_SHORTCUT_W;
             let br = RectF::new(rx - bw, top_y + 1.0, bw, 16.0);
             c.fill_rounded(br, 4.0, th.input_bg);
             c.stroke_rounded(br.inset(0.5), 4.0, 1.0, th.border);
@@ -820,12 +1024,12 @@ pub fn draw_card(
                 TextAlign::Center,
                 true,
             );
-            rx -= bw + 6.0;
+            rx -= bw + CARD_TOP_SHORTCUT_GAP;
         }
         let rel = format_relative_time(&lang, &item);
         c.draw_text(
             &rel,
-            RectF::new(rx - 68.0, top_y, 68.0, 18.0),
+            RectF::new(rx - CARD_TOP_TIME_W, top_y, CARD_TOP_TIME_W, 18.0),
             FontRole::Ui10,
             th.text_secondary,
             TextAlign::Right,
@@ -1790,5 +1994,238 @@ pub trait RgbaAlphaExt {
 impl RgbaAlphaExt for Rgba {
     fn with_alpha_override(self, a: u8) -> Rgba {
         Rgba::new(self.r, self.g, self.b, a)
+    }
+}
+
+#[cfg(test)]
+mod top_row_geometry_tests {
+    use super::*;
+
+    /// Window padding assumed around the card (10 px each side in the compact list).
+    const CARD_INSET: f32 = 16.0;
+    const PAD_X: f32 = 10.0;
+    const EPS: f32 = 0.01;
+    /// Advance of the essential numbered multi-select chip (two-digit case is wider).
+    const NUM_CHIP: f32 = 17.0 + CARD_TOP_CHIP_GAP;
+
+    fn card_w(window_w: f32) -> f32 {
+        window_w - CARD_INSET * 2.0
+    }
+
+    fn row_layout(
+        window_w: f32,
+        cluster_w: f32,
+        source_w: Option<f32>,
+        essential_w: f32,
+    ) -> CardTopRowLayout {
+        card_top_row_layout(
+            CARD_INSET,
+            card_w(window_w),
+            PAD_X,
+            cluster_w,
+            source_w,
+            essential_w,
+        )
+    }
+
+    fn hover_row(
+        window_w: f32,
+        actions: usize,
+        source_w: Option<f32>,
+        essential_w: f32,
+    ) -> CardTopRowLayout {
+        row_layout(
+            window_w,
+            card_top_row_action_width(actions),
+            source_w,
+            essential_w,
+        )
+    }
+
+    fn quiet_row(window_w: f32, source_w: Option<f32>, essential_w: f32) -> CardTopRowLayout {
+        row_layout(
+            window_w,
+            card_top_row_quiet_width(true),
+            source_w,
+            essential_w,
+        )
+    }
+
+    /// Optional badge advances used by the renderer, in draw order (0.0 == absent).
+    fn sample_badges() -> [f32; 6] {
+        [11.0, 60.0, 40.0, 70.0, 45.0, 24.0]
+    }
+
+    #[test]
+    fn action_count_matches_rendered_button_set() {
+        assert_eq!(card_action_button_count(true, false, false, false), 7);
+        assert_eq!(card_action_button_count(false, true, false, false), 7);
+        assert_eq!(card_action_button_count(false, false, true, false), 7);
+        assert_eq!(card_action_button_count(false, false, false, true), 7);
+        assert_eq!(card_action_button_count(false, false, false, false), 6);
+        assert!((card_top_row_action_width(7) - card_top_row_action_width(6) - 23.0).abs() < EPS);
+        assert!((card_top_row_action_width(7) - 169.0).abs() < EPS);
+        assert!((card_top_row_quiet_width(true) - 100.0).abs() < EPS);
+        assert!((card_top_row_quiet_width(false) - 78.0).abs() < EPS);
+    }
+
+    #[test]
+    fn long_source_label_keeps_positive_slot_at_320_and_360() {
+        for window_w in [320.0f32, 360.0] {
+            for actions in [6usize, 7] {
+                for essential in [0.0f32, NUM_CHIP] {
+                    let l = hover_row(window_w, actions, Some(1000.0), essential);
+                    assert!(
+                        l.source_visible,
+                        "source hidden at window {window_w}, {actions} actions, essential {essential}"
+                    );
+                    assert!(l.source_w >= CARD_SOURCE_MIN_W);
+                    assert!(l.source_w <= l.content_w - essential + EPS);
+                    assert!(l.badge_budget >= 0.0);
+                    // The reserved slot ends exactly at the button cluster, never under it.
+                    assert!((l.source_x + l.source_w - l.right_x).abs() < EPS);
+                    assert!(l.source_x >= l.left_x + essential - EPS);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn chips_never_overlap_the_source_label_or_action_buttons() {
+        for window_w in [320.0f32, 360.0, 480.0, 640.0] {
+            for actions in [6usize, 7] {
+                for source_w in [None, Some(0.0), Some(46.0), Some(220.0), Some(4000.0)] {
+                    for essential in [0.0f32, NUM_CHIP, 22.0 + CARD_TOP_CHIP_GAP] {
+                        let l = hover_row(window_w, actions, source_w, essential);
+                        let fits = card_fit_badges(&sample_badges(), l.badge_budget);
+                        let optional: f32 = fits.iter().flatten().sum();
+                        let chip_end = l.left_x + essential.min(l.content_w) + optional;
+                        assert!(
+                            chip_end <= l.right_x + EPS,
+                            "chips overrun buttons at {window_w}/w{actions}/s{source_w:?}"
+                        );
+                        assert!(optional <= l.badge_budget + EPS);
+                        if l.source_visible {
+                            assert!(
+                                chip_end <= l.source_x + EPS,
+                                "chips overlap the label at {window_w}/w{actions}/s{source_w:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn narrow_card_still_shows_ellipsized_source() {
+        // 280 px window with 7 actions and a selected card: the row after the essential chip is
+        // only ~47 px wide (well under the old 36 px cutoff), yet the label keeps a real slot.
+        let l = hover_row(280.0, 7, Some(1000.0), NUM_CHIP);
+        assert!(l.content_w > CARD_SOURCE_MIN_W);
+        assert!(l.source_visible);
+        assert!((l.source_w - (l.content_w - NUM_CHIP)).abs() < EPS);
+        assert!((l.source_x - (l.left_x + NUM_CHIP)).abs() < EPS);
+        // No room left for optional badges, so they are all suppressed instead of overlapping.
+        assert_eq!(l.badge_budget, 0.0);
+        assert_eq!(
+            card_fit_badges(&sample_badges(), l.badge_budget),
+            vec![None, None, None, None, None, None]
+        );
+    }
+
+    #[test]
+    fn long_label_is_clamped_not_dropped() {
+        let l = hover_row(360.0, 7, Some(5000.0), NUM_CHIP);
+        assert!(l.source_visible);
+        assert!((l.source_w - (l.content_w - NUM_CHIP)).abs() < EPS);
+        assert!(l.source_w > CARD_SOURCE_MIN_W);
+        let r = l.source_rect(7.0, 18.0);
+        assert!((r.w - l.source_w).abs() < EPS);
+        assert!((r.x - l.source_x).abs() < EPS);
+        assert!((r.x + r.w - l.right_x).abs() < EPS);
+    }
+
+    #[test]
+    fn empty_source_returns_budget_to_badges() {
+        let l = hover_row(360.0, 7, None, NUM_CHIP);
+        assert!(!l.source_visible);
+        assert_eq!(l.source_w, 0.0);
+        assert!((l.source_x - l.right_x).abs() < EPS);
+        assert!(l.badge_budget + CARD_TOP_CHIP_GAP <= l.content_w - NUM_CHIP + EPS);
+        let fits = card_fit_badges(&sample_badges(), l.badge_budget);
+        assert!(fits[0].is_some());
+        assert!(fits.iter().filter(|f| f.is_some()).count() >= 2);
+    }
+
+    #[test]
+    fn typical_label_leaves_room_for_badges() {
+        // ~46 px label ("VS Code"): pinned dot + tag pill still fit at 360 px and 640 px.
+        for window_w in [360.0f32, 640.0] {
+            let l = hover_row(window_w, 7, Some(46.0), NUM_CHIP);
+            assert!(l.source_visible);
+            assert!(l.badge_budget > 0.0);
+            let fits = card_fit_badges(&sample_badges(), l.badge_budget);
+            assert!(fits[0].is_some(), "pinned dot suppressed at {window_w}");
+        }
+        let wide = hover_row(640.0, 7, Some(46.0), NUM_CHIP);
+        let fits = card_fit_badges(&sample_badges(), wide.badge_budget);
+        assert!(fits.iter().filter(|f| f.is_some()).count() >= 2);
+    }
+
+    #[test]
+    fn quiet_row_also_reserves_the_label() {
+        for window_w in [320.0f32, 360.0] {
+            let l = quiet_row(window_w, Some(120.0), 0.0);
+            assert!(l.source_visible);
+            assert!((l.source_x + l.source_w - l.right_x).abs() < EPS);
+            assert!(l.source_x > l.left_x);
+        }
+    }
+
+    #[test]
+    fn badges_fill_in_order_and_stop_at_budget() {
+        assert_eq!(
+            card_fit_badges(&[60.0, 60.0, 60.0], 130.0),
+            vec![Some(60.0), Some(60.0), None]
+        );
+        // Once a badge is suppressed, later (smaller) badges stay suppressed: order is stable.
+        assert_eq!(card_fit_badges(&[60.0, 20.0], 50.0), vec![None, None]);
+        // Absent badges are skipped without closing the chain.
+        assert_eq!(
+            card_fit_badges(&[0.0, 60.0, 0.0, 20.0], 100.0),
+            vec![None, Some(60.0), None, Some(20.0)]
+        );
+        assert_eq!(card_fit_badges(&[], 10.0), Vec::<Option<f32>>::new());
+        // Every badge in the renderer list is optional and budget-gated.
+        assert_eq!(
+            card_fit_badges(&sample_badges(), 0.0),
+            vec![None, None, None, None, None, None]
+        );
+    }
+
+    #[test]
+    fn essential_multiselect_chip_is_never_budgeted_away() {
+        // The essential chip is carved out before the label, so a huge label can never push it
+        // off the row: the chip always fits and the optional badges yield instead.
+        let l = hover_row(320.0, 7, Some(4000.0), NUM_CHIP);
+        assert!(l.source_visible);
+        assert!(l.source_x >= l.left_x + NUM_CHIP - EPS);
+        assert_eq!(l.badge_budget, 0.0);
+        // Two-digit order badge (>= 10) is wider but is still reserved, not budget-gated.
+        let wide = hover_row(320.0, 7, Some(4000.0), 22.0 + CARD_TOP_CHIP_GAP);
+        assert!(wide.source_x >= wide.left_x + 22.0 + CARD_TOP_CHIP_GAP - EPS);
+        // Label yields only when the row genuinely cannot hold both.
+        let tiny = hover_row(240.0, 7, Some(4000.0), NUM_CHIP);
+        assert!(!tiny.source_visible);
+        assert!(tiny.content_w >= NUM_CHIP);
+    }
+
+    #[test]
+    fn zero_content_row_alone_hides_the_label() {
+        let l = card_top_row_layout(0.0, 10.0, PAD_X, 200.0, Some(50.0), 0.0);
+        assert_eq!(l.content_w, 0.0);
+        assert!(!l.source_visible);
+        assert_eq!(l.source_x, l.left_x);
     }
 }

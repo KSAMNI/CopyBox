@@ -69,13 +69,12 @@ pub fn render_sidebar(
     }
     draw_window_chrome(c, st, &th, bounds, corner_r);
 
-    // Top bar (46px) — zero-layer top-rounded fill gives exact 12px R-corners with 0 D2D Layer RAM!
-    let header_h = 46.0;
-    let header_r = RectF::new(0.0, 0.0, dip_w, header_h);
-    c.fill_top_rounded(header_r, corner_r, th.header_bg);
-    c.draw_line(0.0, header_h - 0.5, dip_w, header_h - 0.5, 1.0, th.border);
-    if is_cursor {
-        // Dragging any empty space on the floating popover header moves the window cleanly
+    // Only Settings/Hotkeys need a navigation header; the clipboard opens at Search.
+    let header_h = if st.sidebar_view == SidebarView::Clipboard { 0.0 } else { 46.0 };
+    if header_h > 0.0 {
+        let header_r = RectF::new(0.0, 0.0, dip_w, header_h);
+        c.fill_top_rounded(header_r, corner_r, th.header_bg);
+        c.draw_line(0.0, header_h - 0.5, dip_w, header_h - 0.5, 1.0, th.border);
         st.push_hit(header_r, UiAction::DragWindowHeader, false);
     }
 
@@ -155,120 +154,9 @@ pub fn render_sidebar(
                 draw_beta_badge(c, &th, br);
             }
         }
-    } else {
-        // Tactile segmented capsule for the single [Clipboard] view + right tool cluster
-        let bs = if is_cursor && dip_w < 380.0 { 22.0 } else { 24.0 };
-        let gap = if is_cursor && dip_w < 380.0 { 2.0 } else { 3.0 };
-        let right_tools_w = 2.0 * bs + gap + 12.0;
-        let seg_r = RectF::new(10.0, 7.0, (dip_w - right_tools_w - 12.0).max(116.0), 32.0);
-        c.fill_rounded(seg_r, 8.0, th.input_bg);
-        c.stroke_rounded(seg_r.inset(0.5), 8.0, 1.0, th.border);
-
-        let inner_pad = 3.0;
-        let btn_h = seg_r.h - inner_pad * 2.0;
-
-        let tab_defs = [
-            (
-                RectF::new(seg_r.x + inner_pad, seg_r.y + inner_pad, seg_r.w - inner_pad * 2.0, btn_h),
-                SidebarView::Clipboard,
-                IconKind::Clipboard,
-                tr(&lang, "SidebarClipboard"),
-            ),
-        ];
-
-        for (tr_rect, view, ic, label) in tab_defs {
-            let active = st.sidebar_view == view;
-            let hov = hover_pt.map(|(x, y)| tr_rect.contains(x, y)).unwrap_or(false);
-            if active {
-                c.fill_rounded(tr_rect, 6.0, th.card_bg);
-                c.stroke_rounded(
-                    tr_rect.inset(0.5),
-                    6.0,
-                    1.0,
-                    th.accent.with_alpha_override(125),
-                );
-            } else if hov {
-                c.fill_rounded(tr_rect, 6.0, th.card_hover);
-            }
-            let fg = if active {
-                th.accent
-            } else if hov {
-                th.text_primary
-            } else {
-                th.text_secondary
-            };
-            let tw = c.gfx.measure_text_width(label, FontRole::Ui115Med);
-            let show_icon = tr_rect.w >= tw + 24.0;
-            if show_icon {
-                let total_w = 14.0 + 5.0 + tw;
-                let sx = tr_rect.x + (tr_rect.w - total_w) * 0.5;
-                draw_icon(
-                    c,
-                    ic,
-                    RectF::new(sx, tr_rect.y + (tr_rect.h - 14.0) * 0.5, 14.0, 14.0),
-                    fg,
-                );
-                c.draw_text(
-                    label,
-                    RectF::new(sx + 19.0, tr_rect.y, tw + 4.0, tr_rect.h),
-                    if active {
-                        FontRole::Ui115Med
-                    } else {
-                        FontRole::Ui115
-                    },
-                    if active { th.text_primary } else { fg },
-                    TextAlign::Left,
-                    true,
-                );
-            } else {
-                c.draw_text(
-                    label,
-                    tr_rect,
-                    if active {
-                        FontRole::Ui115Med
-                    } else {
-                        FontRole::Ui115
-                    },
-                    if active { th.text_primary } else { fg },
-                    TextAlign::Center,
-                    true,
-                );
-            }
-            st.push_hit(tr_rect, UiAction::SwitchTab(view), true);
-        }
-
-        // Compact clipboard chrome: Pin and Settings only.
-        let btn_y = (header_h - bs) * 0.5;
-        let set_r = RectF::new(dip_w - 8.0 - bs, btn_y, bs, bs);
-        let pin_r = RectF::new(set_r.x - gap - bs, btn_y, bs, bs);
-        draw_icon_btn(
-            c,
-            st,
-            &th,
-            pin_r,
-            IconKind::Pin,
-            st.is_pinned,
-            false,
-            hover_pt.map(|(x, y)| pin_r.contains(x, y)).unwrap_or(false),
-            UiAction::TogglePinWindow,
-        );
-        draw_icon_btn(
-            c,
-            st,
-            &th,
-            set_r,
-            IconKind::Settings,
-            false,
-            false,
-            hover_pt.map(|(x, y)| set_r.contains(x, y)).unwrap_or(false),
-            UiAction::OpenSettings,
-        );
     }
 
-    // Footer (30px)
-    let footer_h = 30.0;
-    let footer_r = RectF::new(0.0, dip_h - footer_h, dip_w, footer_h);
-    let content_r = RectF::new(0.0, header_h, dip_w, (dip_h - header_h - footer_h).max(40.0));
+    let content_r = RectF::new(0.0, header_h, dip_w, (dip_h - header_h).max(40.0));
 
     match st.sidebar_view {
         SidebarView::Clipboard => draw_sidebar_clipboard(c, st, &th, content_r, hover_pt),
@@ -276,59 +164,6 @@ pub fn render_sidebar(
         SidebarView::Hotkeys => draw_hotkeys_content(c, st, &th, content_r, hover_pt),
     }
 
-    // Footer bar (zero-layer bottom-rounded fill)
-    c.fill_bottom_rounded(footer_r, corner_r, th.header_bg);
-    c.draw_line(0.0, footer_r.y + 0.5, dip_w, footer_r.y + 0.5, 1.0, th.border);
-    let count_str = tr_fmt1(&lang, "SidebarRecordCount", st.cards.len());
-    let count_w = c.gfx.measure_text_width(&count_str, FontRole::Ui105);
-    c.draw_text(
-        &count_str,
-        RectF::new(12.0, footer_r.y, count_w + 4.0, footer_h),
-        FontRole::Ui105,
-        th.text_secondary,
-        TextAlign::Left,
-        true,
-    );
-    let dot_x = 12.0 + count_w + 6.0;
-    c.draw_text(
-        "·",
-        RectF::new(dot_x, footer_r.y, 10.0, footer_h),
-        FontRole::Ui105,
-        th.text_secondary,
-        TextAlign::Center,
-        true,
-    );
-    let mem_str = st.memory_text.clone();
-    let mem_w = c.gfx.measure_text_width(&mem_str, FontRole::Mono10) + 10.0;
-    let mem_r = RectF::new(dot_x + 10.0, footer_r.y + 4.0, mem_w, footer_h - 8.0);
-    let mem_h = hover_pt.map(|(x, y)| mem_r.contains(x, y)).unwrap_or(false);
-    if mem_h {
-        c.fill_rounded(mem_r, 4.0, th.card_hover);
-    }
-    c.draw_text(
-        &mem_str,
-        mem_r,
-        FontRole::Mono10,
-        if mem_h { th.accent } else { th.text_secondary },
-        TextAlign::Center,
-        true,
-    );
-    st.push_hit(mem_r, UiAction::TrimMemoryNow, true);
-
-    let main_hk_tip = effective_binding(&st.settings_mgr.settings, HotkeyAction::ToggleWindow);
-    let hk_display = if main_hk_tip.is_empty() {
-        tr(&lang, "HotkeysUnbound").to_string()
-    } else {
-        main_hk_tip
-    };
-    c.draw_text(
-        &hk_display,
-        RectF::new(dip_w - 110.0, footer_r.y, 98.0, footer_h),
-        FontRole::Mono10,
-        th.text_secondary,
-        TextAlign::Right,
-        true,
-    );
 
     // Modals / Overlays
     draw_active_overlay(c, st, &th, bounds, hover_pt);
@@ -361,12 +196,14 @@ fn draw_sidebar_clipboard(
     let pad = 12.0;
     let mut y = area.y + 10.0;
 
-    // Search row + [In-app Multi-Select] + [External Batch Collect] + [Scratchpad]
+    // Search and all compact tools share a single row, including Pin and Settings.
     let search_h = 32.0;
-    let btn_w = 28.0;
-    let btn_gap = 4.0;
-    let tools_w = btn_w * 3.0 + btn_gap * 2.0;
+    let btn_w = 24.0;
+    let btn_gap = 3.0;
+    let tools_w = btn_w * 5.0 + btn_gap * 4.0;
     let search_r = RectF::new(area.x + pad, y, (area.w - pad * 2.0 - tools_w - 6.0).max(110.0), search_h);
+    // Register background first so search/tools win hit-testing; gaps remain draggable.
+    st.push_hit(RectF::new(area.x + pad, y, area.w - pad * 2.0, search_h), UiAction::DragWindowHeader, false);
     let search_state = st.search_input.clone();
     draw_text_input(
         c,
@@ -388,6 +225,8 @@ fn draw_sidebar_clipboard(
     let multi_r = RectF::new(search_r.x + search_r.w + 6.0, y, btn_w, search_h);
     let ext_r = RectF::new(multi_r.x + btn_w + btn_gap, y, btn_w, search_h);
     let note_r = RectF::new(ext_r.x + btn_w + btn_gap, y, btn_w, search_h);
+    let pin_r = RectF::new(note_r.x + btn_w + btn_gap, y, btn_w, search_h);
+    let settings_r = RectF::new(pin_r.x + btn_w + btn_gap, y, btn_w, search_h);
 
     let multi_active = st.multi_select_mode || !st.selected_card_ids.is_empty();
     draw_toolbar_icon_btn(
@@ -419,6 +258,16 @@ fn draw_sidebar_clipboard(
         st.scratchpad_expanded,
         hover_pt.map(|(x, y)| note_r.contains(x, y)).unwrap_or(false),
         UiAction::ToggleScratchpad,
+    );
+    draw_toolbar_icon_btn(
+        c, st, th, pin_r, IconKind::Pin, st.is_pinned,
+        hover_pt.map(|(x, y)| pin_r.contains(x, y)).unwrap_or(false),
+        UiAction::TogglePinWindow,
+    );
+    draw_toolbar_icon_btn(
+        c, st, th, settings_r, IconKind::Settings, false,
+        hover_pt.map(|(x, y)| settings_r.contains(x, y)).unwrap_or(false),
+        UiAction::OpenSettings,
     );
     y += search_h + 8.0;
 
