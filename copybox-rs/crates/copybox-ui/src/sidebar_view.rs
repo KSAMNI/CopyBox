@@ -2329,8 +2329,6 @@ pub fn draw_active_overlay(
                 );
             }
         }
-        ActiveOverlay::None
-        | ActiveOverlay::CenteredSettings
-        | ActiveOverlay::CenteredHotkeys => {}
+        ActiveOverlay::None => {}
     }
 }

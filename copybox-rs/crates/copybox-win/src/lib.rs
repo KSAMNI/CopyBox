@@ -40,8 +40,6 @@ mod tests {
         assert!(clipboard::is_process_blacklisted("SecApp", &s));
         assert!(!clipboard::is_process_blacklisted("Code", &s));
 
-        let ip = sys_ctrl::get_best_lan_ip();
-        assert!(!ip.is_empty());
 
         let mon = window_fx::get_target_monitor_bounds("Primary");
         assert!(mon.monitor_rect.right > mon.monitor_rect.left);

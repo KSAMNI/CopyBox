@@ -64,12 +64,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetAncestor,
-    GetClassNameW, GetClientRect, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindow,
+    GetClassNameW, GetClientRect, GetForegroundWindow, GetMessageW, GetSystemMetrics,
     GetWindowLongPtrW, IsIconic, KillTimer, LoadCursorW, LoadImageW, PostMessageW,
     PostQuitMessage, RegisterClassW, SendMessageW, SetCursor, SetForegroundWindow, SetTimer,
     SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, ShowWindow, TranslateMessage,
     UnhookWindowsHookEx, WindowFromPoint, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, GA_ROOT,
-    GWLP_USERDATA, GWL_EXSTYLE, GWL_STYLE, GW_HWNDPREV, HHOOK, HICON, HTBOTTOM, HTBOTTOMLEFT,
+    GWLP_USERDATA, GWL_EXSTYLE, HHOOK, HICON, HTBOTTOM, HTBOTTOMLEFT,
     HTBOTTOMRIGHT, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
     HWND_TOPMOST, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_CROSS, IDC_HAND,
     IDC_NO, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IMAGE_ICON,
@@ -594,14 +594,12 @@ impl WindowHost {
         let system_light = system_uses_light_theme();
         self.system_light = system_light;
         let dark = !system_light;
-        let want_layered = self.uses_layered_surface();
         let mut surface_changed = false;
 
         unsafe {
             let cur_ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
             let has_layered = (cur_ex & (WS_EX_LAYERED.0 as isize)) != 0;
 
-            if want_layered {
                 // Per-pixel 32bpp premultiplied alpha via UpdateLayeredWindow(ULW_ALPHA):
                 // Background opacity scales freely while text, icons & images stay 100% opaque (alpha=255).
                 // NEVER call SetLayeredWindowAttributes(LWA_ALPHA) here!
@@ -632,35 +630,6 @@ impl WindowHost {
                     self.surface_is_layered = true;
                     surface_changed = true;
                 }
-            } else {
-                // Win11 native Mica / Acrylic backdrop at 0% transparency on Sidebar (ID2D1HwndRenderTarget)
-                if self.surface_is_layered || has_layered {
-                    self.thumbs.clear();
-                    self.rt = None;
-                    self.layered = None;
-                    let next_ex = cur_ex & !(WS_EX_LAYERED.0 as isize);
-                    SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, next_ex);
-                    let _ = SetWindowPos(
-                        self.hwnd,
-                        None,
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE,
-                    );
-                    self.surface_is_layered = false;
-                    surface_changed = true;
-                }
-                let margins = MARGINS {
-                    cxLeftWidth: -1,
-                    cxRightWidth: -1,
-                    cyTopHeight: -1,
-                    cyBottomHeight: -1,
-                };
-                let _ = DwmExtendFrameIntoClientArea(self.hwnd, &margins);
-                apply_window_backdrop(self.hwnd, &backdrop, dark, false);
-            }
         }
 
         if surface_changed && self.visible {
@@ -2378,6 +2347,7 @@ impl WindowHost {
                     let _ = surf.present_at(self.hwnd, Some(POINT { x, y: target_y }), target_alpha);
                 }
             }
+            WindowAnim::PopoverFade { hide_on_finish: true, .. } => {}
         }
     }
 
