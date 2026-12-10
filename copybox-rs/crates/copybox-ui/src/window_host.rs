@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use copybox_core::card_meta::{analyze_card_meta, detect_is_code, try_format_json};
@@ -63,7 +63,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyState, ReleaseCapture, SendInput, SetCapture, SetFocus, TrackMouseEvent,
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, TME_LEAVE,
     TRACKMOUSEEVENT, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE,
-    VK_F2, VK_F24, VK_HOME, VK_LBUTTON, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RBUTTON,
+    VK_F2, VK_HOME, VK_LBUTTON, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RBUTTON,
     VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_TAB, VK_UP, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -249,16 +249,64 @@ unsafe extern "system" fn low_level_keyboard_proc(
 // ---- Win+V takeover: replaces the Windows 11 built-in clipboard panel ----
 static WIN_V_HWND: AtomicIsize = AtomicIsize::new(0);
 static WIN_V_ENABLED: AtomicBool = AtomicBool::new(false);
-static WIN_V_GUARD: AtomicBool = AtomicBool::new(false);
-static WIN_DOWN: AtomicBool = AtomicBool::new(false);
-static WIN_DOWN_AT_MS: AtomicU64 = AtomicU64::new(0);
-static WIN_V_EPOCH: OnceLock<Instant> = OnceLock::new();
-/// Local-test hook: `COPYBOX_WINV_TEST=1` lets injected keystrokes drive the takeover so the
-/// real binary can be exercised end-to-end with `SendInput`.
+static WIN_V_KEYS: Mutex<WinVKeyState> = Mutex::new(WinVKeyState::new());
+/// Local-test hook: `COPYBOX_WINV_TEST=1` lets injected keystrokes drive the takeover.
 static WIN_V_ACCEPT_INJECTED: AtomicBool = AtomicBool::new(false);
 
-fn win_v_now_ms() -> u64 {
-    WIN_V_EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64
+// VK 0xE8 is unassigned, unlike F24 which applications can bind. The shell sees this
+// inert chord before Win is released, cancelling its bare-Win Start-menu detection.
+const WIN_V_MENU_MASK_KEY: u16 = 0xE8;
+
+#[derive(Default)]
+struct WinVKeyState {
+    win_keys: u8,
+    v_captured: bool,
+    mask_pending: bool,
+}
+
+impl WinVKeyState {
+    const fn new() -> Self {
+        Self {
+            win_keys: 0,
+            v_captured: false,
+            mask_pending: false,
+        }
+    }
+
+    fn prepare_win_down(&mut self, physical_win_held: bool) {
+        // The low-level hook runs before the current Win-down updates async key state.
+        // No Win held means a new press, not a repeat: discard missed-release state.
+        if !physical_win_held {
+            self.win_keys = 0;
+            self.mask_pending = false;
+        }
+    }
+
+    fn win_event(&mut self, vk: u16, down: bool) -> bool {
+        let bit = if vk == VK_LWIN.0 { 1 } else { 2 };
+        if down {
+            self.win_keys |= bit;
+            false
+        } else {
+            let mask = self.win_keys & bit != 0 && self.mask_pending;
+            self.win_keys &= !bit;
+            if self.win_keys == 0 {
+                self.mask_pending = false;
+            }
+            mask
+        }
+    }
+
+    fn capture_v(&mut self) -> bool {
+        let first = !self.v_captured;
+        self.v_captured = true;
+        self.mask_pending = true;
+        first
+    }
+
+    fn release_v(&mut self) -> bool {
+        std::mem::take(&mut self.v_captured)
+    }
 }
 
 static WIN_V_DEBUG: AtomicBool = AtomicBool::new(false);
@@ -276,11 +324,9 @@ fn win_v_debug(msg: &str) {
 
 /// Sends a synthetic tap (down + up) of an inert key.
 ///
-/// Windows opens the Start menu when Win is pressed and released without any other key in
-/// between. Swallowing the physical Win key-up leaves the modifier stuck "down" (the v4.10.0
-/// bug) and re-injecting a Win key-up still counts as a bare Win tap (the v4.10.1 bug). Tapping
-/// an inert key while Win is held makes the shell see a Win chord instead of a Win tap, so the
-/// physical Win key-up can pass through untouched and the modifier state stays correct.
+/// The physical Win events always pass through. Mask both when the chord is captured
+/// and immediately before its Win release: changing foreground windows between those
+/// events must not allow the shell to reinterpret the release as a bare Win tap.
 fn inject_key_tap(vk: u16) {
     let make = |flags: KEYBD_EVENT_FLAGS| INPUT {
         r#type: INPUT_KEYBOARD,
@@ -302,14 +348,13 @@ fn inject_key_tap(vk: u16) {
 
 /// Pure decision predicate: is this key event the `Win+V` chord that CopyBox owns?
 ///
-/// `win_down` must come from the hook's own event tracking (never from a possibly stale
-/// system key table) and `win_fresh` bounds how long a "held" Win state is trusted, so a
-/// modifier that never got released can never turn plain `v` presses into fake `Win+V`.
+/// Both the hook's own Win tracking and the system's current physical key state must
+/// agree. A missed release (e.g. on the UAC desktop) must not hijack plain V presses.
 fn is_win_v_chord(
     vk: u16,
     injected: bool,
     win_down: bool,
-    win_fresh: bool,
+    win_pressed: bool,
     ctrl: bool,
     alt: bool,
     shift: bool,
@@ -318,7 +363,7 @@ fn is_win_v_chord(
     vk == b'V' as u16
         && !injected
         && win_down
-        && win_fresh
+        && win_pressed
         && !ctrl
         && !alt
         && !shift
@@ -336,61 +381,80 @@ unsafe extern "system" fn low_level_win_v_proc(
         let msg = wparam.0 as u32;
         let kb = *(lparam.0 as *const KBDLLHOOKSTRUCT);
         let vk = kb.vkCode as u16;
-        let injected = (kb.flags.0 & LLKHF_INJECTED.0) != 0
-            && !WIN_V_ACCEPT_INJECTED.load(Ordering::Relaxed);
+        let injected = (kb.flags.0 & LLKHF_INJECTED.0) != 0;
+        // Always ignore our own mask, even in injected-input test mode.
+        if vk == WIN_V_MENU_MASK_KEY
+            || (injected && !WIN_V_ACCEPT_INJECTED.load(Ordering::Relaxed))
+        {
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
         let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
-        let enabled = WIN_V_ENABLED.load(Ordering::Relaxed);
-        // Any keyboard activity refreshes the Win-held timestamp, so a Win state that was never
-        // cleared (hook removed by Windows, UAC secure desktop, ...) expires instead of turning
-        // every later `v` into a fake Win+V.
-        if WIN_DOWN.load(Ordering::Relaxed) {
-            WIN_DOWN_AT_MS.store(win_v_now_ms(), Ordering::Relaxed);
-        }
-
-        if vk == VK_LWIN.0 || vk == VK_RWIN.0 {
-            // NEVER swallow the Win key: the system has to see the release, otherwise the
-            // modifier stays stuck "down" and every later `v` looks like another Win+V.
-            if is_down {
-                WIN_DOWN.store(true, Ordering::Relaxed);
-            } else if is_up {
-                WIN_DOWN.store(false, Ordering::Relaxed);
-            }
+        if !is_down && !is_up {
             return CallNextHookEx(None, code, wparam, lparam);
         }
 
-        if vk == b'V' as u16 && enabled {
-            if is_down {
-                let win_down = WIN_DOWN.load(Ordering::Relaxed);
-                let win_fresh = win_v_now_ms()
-                    .saturating_sub(WIN_DOWN_AT_MS.load(Ordering::Relaxed))
-                    < 30_000;
+        if vk == VK_LWIN.0 || vk == VK_RWIN.0 {
+            let mask = {
+                let mut keys = WIN_V_KEYS.lock().unwrap_or_else(|e| e.into_inner());
+                if is_down {
+                    let held = ((GetAsyncKeyState(VK_LWIN.0 as i32)
+                        | GetAsyncKeyState(VK_RWIN.0 as i32)) as u16
+                        & 0x8000)
+                        != 0;
+                    keys.prepare_win_down(held);
+                }
+                keys.win_event(vk, is_down)
+            };
+            if mask {
+                inject_key_tap(WIN_V_MENU_MASK_KEY);
+            }
+            // Never swallow or synthesize a Win release: that leaves modifiers stuck.
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+
+        if vk == b'V' as u16 {
+            if is_up {
+                // Swallow the matching release even if Win was released first or the
+                // binding was changed while held. Unrelated V releases pass through.
+                if WIN_V_KEYS
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .release_v()
+                {
+                    return LRESULT(1);
+                }
+            } else {
+                let mut keys = WIN_V_KEYS.lock().unwrap_or_else(|e| e.into_inner());
+                if keys.v_captured {
+                    return LRESULT(1); // No second toggle on auto-repeat, even after Win-up.
+                }
+                let win_down = keys.win_keys != 0;
+                let win_pressed = ((GetAsyncKeyState(VK_LWIN.0 as i32)
+                    | GetAsyncKeyState(VK_RWIN.0 as i32)) as u16
+                    & 0x8000)
+                    != 0;
                 let ctrl = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
                 let shift = (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
                 let alt = ((GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0)
                     || ((kb.flags.0 & LLKHF_ALTDOWN.0) != 0);
                 let raw = WIN_V_HWND.load(Ordering::Relaxed);
-                win_v_debug(&format!(
-                    "V down injected={injected} win_down={win_down} fresh={win_fresh} enabled={enabled} raw={raw} guard={}",
-                    WIN_V_GUARD.load(Ordering::Relaxed)
-                ));
-                if is_win_v_chord(vk, injected, win_down, win_fresh, ctrl, alt, shift, raw != 0) {
-                    if !WIN_V_GUARD.swap(true, Ordering::Relaxed) {
-                        // Break the shell's "bare Win tap" detection while Win is still held, so
-                        // the upcoming physical Win key-up does not open the Start menu.
-                        inject_key_tap(VK_F24.0);
-                        let _ = PostMessageW(
-                            HWND(raw as *mut _),
-                            WM_APP_WIN_V,
-                            WPARAM(0),
-                            LPARAM(0),
-                        );
-                    }
-                    // Swallow the V key (and its auto-repeat) so nothing is typed.
+                let enabled = WIN_V_ENABLED.load(Ordering::Relaxed);
+                if enabled
+                    && is_win_v_chord(vk, false, win_down, win_pressed, ctrl, alt, shift, raw != 0)
+                {
+                    keys.capture_v();
+                    drop(keys); // Never hold the state lock across SendInput.
+                    inject_key_tap(WIN_V_MENU_MASK_KEY);
+                    win_v_debug("Win+V captured; Start-menu mask sent");
+                    let _ = PostMessageW(
+                        HWND(raw as *mut _),
+                        WM_APP_WIN_V,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
                     return LRESULT(1);
                 }
-            } else if is_up {
-                WIN_V_GUARD.store(false, Ordering::Relaxed);
             }
         }
     }
@@ -514,6 +578,8 @@ struct WindowHost {
     thumbs: ThumbCache,
     state: AppState,
     tray: Option<TrayIcon>,
+    tray_icon: Option<HICON>,
+    tray_allowed: bool,
     styled_mode: HostWindowMode,
     surface_is_layered: bool,
     last_layered_ok: bool,
@@ -879,9 +945,7 @@ impl WindowHost {
                     // `Win+V` is owned system-wide by the shell (RegisterHotKey always fails),
                     // so CopyBox intercepts it with its own low-level keyboard hook instead.
                     if is_self_managed_gesture(g) {
-                        if act == HotkeyAction::ToggleWindow {
-                            win_v_handled_by_hook = true;
-                        }
+                        win_v_handled_by_hook = true;
                         continue;
                     }
                     let _ = register_hotkey(
@@ -1230,6 +1294,15 @@ impl WindowHost {
             }
             _ => false,
         }
+    }
+
+    fn sync_tray_visibility(&mut self) {
+        if !self.tray_allowed || !self.state.settings_mgr.settings.show_tray_icon {
+            self.tray = None; // TrayIcon::drop removes the shell icon, not the application.
+        } else if self.tray.is_none() {
+            self.tray = Some(TrayIcon::add(self.hwnd, self.tray_icon, "CopyBox"));
+        }
+        self.update_tray_tooltip();
     }
 
     fn update_tray_tooltip(&self) {
@@ -2460,9 +2533,7 @@ impl WindowHost {
     fn uninstall_win_v_hook(&mut self) {
         WIN_V_HWND.store(0, Ordering::SeqCst);
         WIN_V_ENABLED.store(false, Ordering::SeqCst);
-        WIN_V_GUARD.store(false, Ordering::SeqCst);
-        WIN_DOWN.store(false, Ordering::SeqCst);
-        WIN_DOWN_AT_MS.store(0, Ordering::SeqCst);
+        *WIN_V_KEYS.lock().unwrap_or_else(|e| e.into_inner()) = WinVKeyState::new();
         if let Some(hh) = self.win_v_hook.take() {
             unsafe {
                 let _ = UnhookWindowsHookEx(hh);
@@ -4447,6 +4518,12 @@ impl WindowHost {
                 let _ = self.state.db.prune_old_items_and_orphan_images(n);
                 self.state.reload_all();
             }
+            UiAction::ToggleTrayIcon => {
+                let s = &mut self.state.settings_mgr.settings;
+                s.show_tray_icon = !s.show_tray_icon;
+                let _ = self.state.settings_mgr.save();
+                self.sync_tray_visibility();
+            }
             UiAction::SetCloseAction(a) => {
                 self.state.settings_mgr.settings.close_action = a.to_string();
                 let _ = self.state.settings_mgr.save();
@@ -4551,6 +4628,7 @@ impl WindowHost {
                     {
                         self.state.reload_all();
                         self.register_all_hotkeys();
+                        self.sync_tray_visibility();
                         self.apply_visual_chrome();
                         self.state
                             .set_toast(tr_fmt2(&lang, "BackupImportDone", tags, snips));
@@ -6591,12 +6669,7 @@ pub fn run_app(
             let _ = SendMessageW(hwnd, WM_SETICON, WPARAM(ICON_SMALL as usize), LPARAM(ic.0 as isize));
         }
 
-        let tooltip = tr(state.lang(), "TrayTooltip").to_string();
-        let tray = if self_test {
-            None
-        } else {
-            Some(TrayIcon::add(hwnd, app_icon_small.or(app_icon_big), &tooltip))
-        };
+        let tray_icon = app_icon_small.or(app_icon_big);
 
         let init_dpi_scale = get_target_monitor_bounds(&state.settings_mgr.settings.monitor_strategy)
             .dpi_scale_x
@@ -6613,7 +6686,9 @@ pub fn run_app(
             layered: None,
             thumbs: ThumbCache::new(),
             state,
-            tray,
+            tray: None,
+            tray_icon,
+            tray_allowed: !self_test,
             styled_mode: HostWindowMode::Sidebar,
             surface_is_layered: true,
             last_layered_ok: false,
@@ -6654,6 +6729,7 @@ pub fn run_app(
 
         let raw = &mut *host as *mut WindowHost;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw as isize);
+        host.sync_tray_visibility();
 
         let dq = host.drop_queue.clone();
         let hwnd_raw = hwnd.0 as isize;
@@ -6926,7 +7002,7 @@ mod win_v_tests {
         // Regression for v4.10.0: once the takeover released Win, plain `v` must not match,
         // otherwise every keystroke is swallowed and re-triggers the window.
         assert!(!is_win_v_chord(0x56, false, false, true, false, false, false, true));
-        // A Win state that was never released expires instead of hijacking the keyboard.
+        // A stale hook state without a physically held Win cannot hijack plain V.
         assert!(!is_win_v_chord(0x56, false, true, false, false, false, false, true));
         // Injected events (our own synthetic Win key-up) are never re-processed.
         assert!(!is_win_v_chord(0x56, true, true, true, false, false, false, true));
@@ -6938,5 +7014,91 @@ mod win_v_tests {
         assert!(!is_win_v_chord(0x56, false, true, true, false, false, false, false));
         // Other keys are never our chord.
         assert!(!is_win_v_chord(0x43, false, true, true, false, false, false, true));
+    }
+
+    #[test]
+    fn win_v_bare_win_never_requests_menu_mask() {
+        let mut keys = super::WinVKeyState::new();
+        assert!(!keys.win_event(super::VK_LWIN.0, true));
+        assert!(!keys.win_event(super::VK_LWIN.0, false));
+        assert_eq!(keys.win_keys, 0);
+        assert!(!keys.release_v());
+    }
+
+    #[test]
+    fn win_v_masks_release_after_v_up_and_captures_only_one_toggle() {
+        for win in [super::VK_LWIN.0, super::VK_RWIN.0] {
+            let mut keys = super::WinVKeyState::new();
+            assert!(!keys.win_event(win, true));
+            assert!(keys.capture_v());
+            assert!(!keys.capture_v()); // Auto-repeat must not toggle again.
+            assert!(keys.release_v());
+            assert!(keys.win_event(win, false)); // V-up must not clear the menu mask.
+            assert!(!keys.mask_pending);
+            assert!(!keys.release_v());
+            assert!(!keys.win_event(win, true));
+            assert!(!keys.win_event(win, false)); // Next bare Win still opens Start.
+        }
+    }
+
+    #[test]
+    fn win_v_captures_v_release_when_win_is_released_first() {
+        let mut keys = super::WinVKeyState::new();
+        keys.win_event(super::VK_LWIN.0, true);
+        keys.capture_v();
+        assert!(keys.win_event(super::VK_LWIN.0, false));
+        assert!(keys.v_captured); // Keep swallowing repeats until physical V-up.
+        assert!(keys.release_v());
+        assert!(!keys.v_captured);
+        assert_eq!(keys.win_keys, 0);
+    }
+
+    #[test]
+    fn win_v_tracks_both_win_keys_independently() {
+        let mut keys = super::WinVKeyState::new();
+        keys.win_event(super::VK_LWIN.0, true);
+        keys.win_event(super::VK_RWIN.0, true);
+        keys.capture_v();
+        assert!(keys.win_event(super::VK_LWIN.0, false));
+        assert_ne!(keys.win_keys, 0);
+        assert!(keys.mask_pending);
+        assert!(keys.win_event(super::VK_RWIN.0, false));
+        assert_eq!(keys.win_keys, 0);
+        assert!(!keys.mask_pending);
+        assert!(keys.release_v());
+    }
+
+    #[test]
+    fn win_v_menu_mask_key_is_unassigned_not_a_function_key() {
+        assert_eq!(super::WIN_V_MENU_MASK_KEY, 0xE8);
+    }
+}
+
+#[cfg(test)]
+mod win_v_recovery_tests {
+    use super::{WinVKeyState, VK_LWIN, VK_RWIN};
+
+    #[test]
+    fn win_v_fresh_win_press_clears_missed_release_menu_mask() {
+        let mut keys = WinVKeyState::new();
+        keys.win_event(VK_LWIN.0, true);
+        keys.capture_v();
+        keys.release_v();
+        // Win-up was missed; the next bare Win-down sees no physical modifier held.
+        keys.prepare_win_down(false);
+        keys.win_event(VK_LWIN.0, true);
+        assert!(!keys.win_event(VK_LWIN.0, false));
+        assert_eq!(keys.win_keys, 0);
+    }
+
+    #[test]
+    fn win_v_second_win_press_preserves_live_chord_menu_mask() {
+        let mut keys = WinVKeyState::new();
+        keys.win_event(VK_LWIN.0, true);
+        keys.capture_v();
+        keys.prepare_win_down(true);
+        keys.win_event(VK_RWIN.0, true);
+        assert!(keys.win_event(VK_LWIN.0, false));
+        assert!(keys.win_event(VK_RWIN.0, false));
     }
 }

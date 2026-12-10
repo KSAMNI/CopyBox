@@ -1057,6 +1057,14 @@ pub fn draw_settings_content(
             "关闭 托盘 退出 close action tray exit",
         ],
     );
+    let m_tray_icon = settings_match(
+        &q,
+        &[
+            tr(&lang, "ShowTrayIconCheck"),
+            tr(&lang, "ShowTrayIconHint"),
+            "托盘 图标 通知区域 任务栏 隐藏 tray icon notification area hide",
+        ],
+    );
     let m_deactivate = settings_match(
         &q,
         &[
@@ -1124,6 +1132,7 @@ pub fn draw_settings_content(
         || m_max_hist
         || m_dblclick
         || m_close_act
+        || m_tray_icon
         || m_deactivate
         || m_storage
         || m_ocr
@@ -1813,6 +1822,31 @@ pub fn draw_settings_content(
             hover_in,
         );
         y += 32.0;
+    }
+
+    if m_tray_icon {
+        draw_toggle_row(
+            c,
+            st,
+            th,
+            RectF::new(scroll_area.x + pad, y, w, 28.0),
+            tr(&lang, "ShowTrayIconCheck"),
+            s.show_tray_icon,
+            hover_in,
+            UiAction::ToggleTrayIcon,
+        );
+        y += 30.0;
+        // Explain that hiding the icon only removes it from the notification area:
+        // the app keeps running in the background and the hotkey still opens it.
+        c.draw_text(
+            tr(&lang, "ShowTrayIconHint"),
+            RectF::new(scroll_area.x + pad + 6.0, y, w - 12.0, 16.0),
+            FontRole::Ui10,
+            th.text_secondary,
+            TextAlign::Left,
+            true,
+        );
+        y += 22.0;
     }
 
     if m_deactivate {

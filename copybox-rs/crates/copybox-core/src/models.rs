@@ -27,6 +27,7 @@ pub struct AppSettings {
     pub cursor_wide_width_dip: i32,
     pub cursor_wide_height_dip: i32,
     pub close_action: String,
+    pub show_tray_icon: bool,
     pub double_click_action: String,
     pub hide_on_deactivate: bool,
 
@@ -83,6 +84,7 @@ impl Default for AppSettings {
             cursor_wide_width_dip: 780,
             cursor_wide_height_dip: 500,
             close_action: "MinimizeToTray".to_string(),
+            show_tray_icon: true,
             double_click_action: "CopyOnly".to_string(),
             hide_on_deactivate: false,
             theme_mode: "Dark".to_string(),
@@ -274,4 +276,34 @@ pub fn parse_iso_datetime(raw: &str) -> Option<DateTime<Local>> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_show_tray_icon_defaults_true() {
+        // Fresh installs show the tray icon so the app stays reachable after "hide to tray"
+        assert!(AppSettings::default().show_tray_icon);
+    }
+
+    #[test]
+    fn test_show_tray_icon_legacy_json_missing_property() {
+        // Pre-existing settings.json without the new key must stay backward compatible
+        let legacy_json = r#"{"WindowMode":"Sidebar","Language":"zh-CN","CloseAction":"MinimizeToTray"}"#;
+        let s: AppSettings = serde_json::from_str(legacy_json).expect("legacy json");
+        assert!(s.show_tray_icon);
+        assert_eq!(s.close_action, "MinimizeToTray");
+    }
+
+    #[test]
+    fn test_show_tray_icon_pascal_case_roundtrip_false() {
+        let mut s = AppSettings::default();
+        s.show_tray_icon = false;
+        let json = serde_json::to_string(&s).expect("serialize");
+        assert!(json.contains("\"ShowTrayIcon\":false"));
+        let back: AppSettings = serde_json::from_str(&json).expect("deserialize");
+        assert!(!back.show_tray_icon);
+    }
 }

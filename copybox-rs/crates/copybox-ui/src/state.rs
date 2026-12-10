@@ -141,6 +141,7 @@ pub enum UiAction {
     ToggleDeduplicate,
     SetMaxHistory(i32),
     SetCloseAction(&'static str),
+    ToggleTrayIcon,
     SetDoubleClickAction(&'static str),
     ToggleHideOnDeactivate,
     ToggleFollowAppDir,
